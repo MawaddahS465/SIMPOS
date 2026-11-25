@@ -30,6 +30,7 @@ export default function TransaksiBaruPage() {
   const [sort, setSort] = useState("relevan");
   const [products, setProducts] = useState<ApiProduct[]>([]);
   const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -39,6 +40,9 @@ export default function TransaksiBaruPage() {
       })
       .catch((error: unknown) => {
         if (active) setLoadError(error instanceof Error ? error.message : "Katalog gagal dimuat.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
@@ -132,8 +136,11 @@ export default function TransaksiBaruPage() {
           ) : null}
 
           <div className="product-grid">
-            {!loadError && products.length === 0 ? (
+            {loading ? (
               <div className="empty-note" style={{ gridColumn: "1 / -1" }}>Memuat katalog dari database...</div>
+            ) : null}
+            {!loading && !loadError && products.length === 0 ? (
+              <div className="empty-note" style={{ gridColumn: "1 / -1" }}>Belum ada produk untuk cabang ini.</div>
             ) : null}
             {filtered.map((p) => {
               const outOfStock = p.saldo !== undefined && p.saldo <= 0;
@@ -250,7 +257,7 @@ export default function TransaksiBaruPage() {
                 </div>
               );
             })}
-            {filtered.length === 0 ? (
+            {!loading && products.length > 0 && filtered.length === 0 ? (
               <div className="empty-note" style={{ gridColumn: "1 / -1" }}>
                 Tidak ada produk yang cocok dengan pencarian atau filter.
               </div>
