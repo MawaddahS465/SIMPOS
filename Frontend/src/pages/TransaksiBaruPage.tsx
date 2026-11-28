@@ -18,7 +18,18 @@ import { kasirApi, type ApiProduct } from "../lib/api";
 import { Chip, PageHeader, SearchBox, Steps, formatIDR } from "../components/ui";
 import "../styles/pages.css";
 
-
+function ProductPhoto({ photoUrl, name }: { photoUrl: string | null; name: string }) {
+  const [missing, setMissing] = useState(false);
+  if (!photoUrl || missing) return <Glasses size={40} strokeWidth={1.6} />;
+  return (
+    <img
+      className="pc-photo"
+      src={photoUrl}
+      alt={name}
+      onError={() => setMissing(true)}
+    />
+  );
+}
 
 export default function TransaksiBaruPage() {
   const cart = useCart();
@@ -63,6 +74,7 @@ export default function TransaksiBaruPage() {
     price: Number(p.harga_jual),
     saldo: Number(p.stok),
     minimum: Number(p.stok_minimum),
+    photoUrl: p.foto ? `/${p.foto}` : null,
   }));
 
   const brands = Array.from(new Set(catalog.map((p) => p.brand)));
@@ -163,7 +175,7 @@ export default function TransaksiBaruPage() {
                         {inCartQty} di keranjang
                       </span>
                     ) : null}
-                    <Glasses size={40} strokeWidth={1.6} />
+                    <ProductPhoto photoUrl={p.photoUrl} name={p.name} />
                   </div>
                   <div>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>

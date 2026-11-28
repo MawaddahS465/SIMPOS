@@ -111,13 +111,59 @@ class AdminInventoryApi extends BaseController
     private function product(int $id): ?array
     {
         $row = db_connect()->table('barang b')
-            ->select('b.id, b.kode_barang, b.nama_barang, b.jenis, b.merek, b.harga_jual, b.status, k.nama_kategori')
+            ->select('b.id, b.kode_barang, b.nama_barang, b.jenis, b.merek, b.foto, b.harga_jual, b.status, k.nama_kategori')
             ->join('kategori_barang k', 'k.id = b.kategori_id', 'left')
             ->where('b.id', $id)
             ->get()
             ->getRowArray();
 
         return $row ?: null;
+    }
+
+    /**
+     * POST /api/admin/produk/{id}/foto — unggah/ganti foto produk.
+     * Nama file mengikuti kode_barang agar tidak bentrok antar produk.
+     */
+    public function uploadPhoto(int $id): ResponseInterface
+    {
+        $product = $this->product($id);
+        if ($product === null) {
+            return $this->failure(404, 'Produk tidak ditemukan.');
+        }
+
+        $file = $this->request->getFile('foto');
+        if ($file === null || ! $file->isValid() || $file->hasMoved()) {
+            return $this->failure(422, 'File foto tidak valid.');
+        }
+
+        $ext = strtolower($file->getExtension());
+        if (! in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true) || $file->getSize() > 2 * 1024 * 1024) {
+            return $this->failure(422, 'Foto harus JPG, PNG, atau WEBP dengan ukuran maksimal 2 MB.');
+        }
+
+        $dir = FCPATH . 'uploads' . DIRECTORY_SEPARATOR . 'produk';
+        if (! is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+
+        if (! empty($product['foto'])) {
+            $old = FCPATH . $product['foto'];
+            if (is_file($old)) {
+                @unlink($old);
+            }
+        }
+
+        $name = $product['kode_barang'] . '.' . $ext;
+        if (! $file->move($dir, $name, true)) {
+            return $this->failure(500, 'Foto gagal disimpan.');
+        }
+
+        db_connect()->table('barang')->where('id', $id)->update([
+            'foto'       => 'uploads/produk/' . $name,
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        return $this->success(['foto' => '/uploads/produk/' . $name]);
     }
 
     public function products(): ResponseInterface
@@ -135,7 +181,7 @@ class AdminInventoryApi extends BaseController
         }
 
         $builder = db_connect()->table('barang b')
-            ->select('b.id, b.kode_barang, b.nama_barang, b.jenis, b.merek, b.harga_jual, b.status, k.nama_kategori')
+            ->select('b.id, b.kode_barang, b.nama_barang, b.jenis, b.merek, b.foto, b.harga_jual, b.status, k.nama_kategori')
             ->join('kategori_barang k', 'k.id = b.kategori_id', 'left')
             ->where('LOWER(b.jenis)', strtolower($type));
 
