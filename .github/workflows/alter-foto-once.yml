@@ -1,0 +1,30 @@
+name: Unggah helper SQL sekali pakai
+
+# Upload satu berkas PHP ke /htdocs/ agar kolom `foto` bisa ditambahkan
+# lewat browser. Helper menghapus dirinya sendiri setelah dijalankan.
+# Workflow dan berkas ini akan dihapus setelah selesai.
+
+on:
+  push:
+    branches: [frontend]
+
+permissions:
+  contents: read
+
+jobs:
+  unggah-helper:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unggah helper ke /htdocs/
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: Backend/deploy-once/
+          server-dir: /htdocs/
+          dangerous-clean-slate: false
+          log-level: minimal
