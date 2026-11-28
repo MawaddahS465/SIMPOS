@@ -23,6 +23,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Siapkan PHP 8.3 dan Composer
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: intl, mbstring
+          tools: composer:v2
+
+      - name: Pasang dependensi backend
+        working-directory: Backend
+        run: composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+
       - name: Siapkan struktur htdocs
         run: bash .github/scripts/prepare-backend.sh
 
