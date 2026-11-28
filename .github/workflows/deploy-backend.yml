@@ -1,0 +1,38 @@
+name: Deploy backend ke InfinityFree
+
+# Menyalin kode backend CI4 ke /htdocs hosting.
+# TIDAK menyentuh:
+#   - /htdocs/.env  (kredensial sudah dibuat manual di server)
+#   - /htdocs/app/  (SPA diurus oleh workflow deploy-frontend)
+#
+# Jalankan otomatis pada push ke main, atau manual lewat Actions.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-backend:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Siapkan struktur htdocs
+        run: bash .github/scripts/prepare-backend.sh
+
+      - name: Unggah backend ke /htdocs/
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: stage-backend/
+          server-dir: /htdocs/
+          dangerous-clean-slate: false
+          log-level: minimal
