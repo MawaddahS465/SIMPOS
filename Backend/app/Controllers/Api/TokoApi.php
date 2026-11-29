@@ -11,6 +11,24 @@ use CodeIgniter\HTTP\ResponseInterface;
  */
 class TokoApi extends BaseController
 {
+    private function success(mixed $data, int $status = 200): ResponseInterface
+    {
+        return $this->response->setStatusCode($status)->setJSON([
+            'success'   => true,
+            'data'      => $data,
+            'csrfToken' => service('security')->getHash(),
+        ]);
+    }
+
+    private function failure(int $status, string $message): ResponseInterface
+    {
+        return $this->response->setStatusCode($status)->setJSON([
+            'success'   => false,
+            'message'   => $message,
+            'csrfToken' => service('security')->getHash(),
+        ]);
+    }
+
     public function settings(): ResponseInterface
     {
         if (! session()->get('user_id')) {
