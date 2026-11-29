@@ -10,7 +10,7 @@ name: Deploy frontend ke InfinityFree
 
 on:
   push:
-    branches: [frontend]
+    branches: [main, frontend]
   workflow_dispatch:
 
 concurrency:
