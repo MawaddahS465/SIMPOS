@@ -26,6 +26,7 @@ export default function OwnerAlokasiPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [receiptMode, setReceiptMode] = useState(false);
+  const [receiptFromToolbar, setReceiptFromToolbar] = useState(false);
   const [receiptQty, setReceiptQty] = useState("");
   const [receiptRef, setReceiptRef] = useState("");
   const [receiptNote, setReceiptNote] = useState("");
@@ -106,7 +107,16 @@ export default function OwnerAlokasiPage() {
     setError("");
     setNotice("");
     setReceiptMode(false);
+    setReceiptFromToolbar(false);
     setOpen(true);
+  };
+
+  const openToolbarReceipt = () => {
+    if (!productId) setProductId(String(products[0]?.id ?? ""));
+    setError("");
+    setNotice("");
+    setOpen(true);
+    openReceipt(true);
   };
 
   const closeDrawer = () => {
@@ -115,11 +125,12 @@ export default function OwnerAlokasiPage() {
     setReceiptMode(false);
   };
 
-  const openReceipt = () => {
+  const openReceipt = (fromToolbar = false) => {
     setReceiptQty("");
     setReceiptRef("");
     setReceiptNote("");
     setReceiptError("");
+    setReceiptFromToolbar(fromToolbar);
     setReceiptMode(true);
   };
 
@@ -130,7 +141,7 @@ export default function OwnerAlokasiPage() {
       setReceiptError("Jumlah barang masuk harus bilangan bulat lebih dari 0.");
       return;
     }
-    if (!selectedProduct) {
+    if (!productId || !selectedProduct) {
       setReceiptError("Pilih produk terlebih dahulu.");
       return;
     }
@@ -146,7 +157,8 @@ export default function OwnerAlokasiPage() {
         note: receiptNote.trim(),
         idempotencyKey,
       });
-      setReceiptMode(false);
+      if (receiptFromToolbar) setOpen(false);
+      else setReceiptMode(false);
       setNotice(`Stok pusat ${selectedProduct.nama_barang} bertambah ${amount} unit (saldo ${result.saldo_sesudah}).`);
       await loadData();
     } catch (requestError) {
@@ -200,7 +212,7 @@ export default function OwnerAlokasiPage() {
 
   return (
     <div className="page">
-      <PageHeader title="Alokasi Distribusi" actions={<button className="btn btn-primary" onClick={start}><PackagePlus size={16} />Buat Alokasi</button>} />
+      <PageHeader title="Alokasi Distribusi" actions={<><button className="btn btn-ghost" type="button" onClick={openToolbarReceipt}><PackagePlus size={16} />Catat Barang Masuk Pusat</button><button className="btn btn-primary" type="button" onClick={start}><PackagePlus size={16} />Buat Alokasi</button></>} />
       <div className="stat-row">
         <StatCard label="Menunggu Diterima" value={String(pendingCount)} caption="Kiriman belum diterima cabang" icon={<Truck size={22} />} tone="amber" />
         <StatCard label="Diterima Sebagian" value={String(partialCount)} caption="Masih ada sisa alokasi" icon={<PackagePlus size={22} />} tone="violet" />
@@ -241,22 +253,19 @@ export default function OwnerAlokasiPage() {
             {receiptMode ? (
               <form onSubmit={submitReceipt} className="drawer-form" noValidate>
                 {receiptError ? <div className="form-error" role="alert">{receiptError}</div> : null}
-                <div className="section-desc">
-                  Produk: <b>{selectedProduct?.kode_barang} &mdash; {selectedProduct?.nama_barang}</b>
-                  <br />
-                  Saldo pusat: {selectedProduct?.stok_pusat ?? 0} unit &middot; tersedia {selectedProduct?.available ?? 0} unit
-                </div>
+                <label className="afield"><span>Produk *</span><select value={productId} onChange={(event) => setProductId(event.target.value)} required>{products.map((product) => <option key={product.id} value={product.id}>{product.kode_barang} &mdash; {product.nama_barang}</option>)}</select></label>
+                <div className="section-desc">Saldo pusat: {selectedProduct?.stok_pusat ?? 0} unit &middot; tersedia {selectedProduct?.available ?? 0} unit</div>
                 <label className="afield"><span>Jumlah barang masuk *</span><input inputMode="numeric" value={receiptQty} onChange={(event) => setReceiptQty(event.target.value)} autoFocus /></label>
                 <label className="afield"><span>No. nota / referensi (opsional)</span><input value={receiptRef} onChange={(event) => setReceiptRef(event.target.value)} maxLength={100} /></label>
                 <label className="afield"><span>Catatan (opsional)</span><input value={receiptNote} onChange={(event) => setReceiptNote(event.target.value)} maxLength={2000} /></label>
-                <div className="drawer-foot"><button type="button" className="btn btn-ghost" onClick={() => setReceiptMode(false)} disabled={receiptSaving}>Kembali</button><button type="submit" className="btn btn-primary" disabled={receiptSaving}>{receiptSaving ? "Menyimpan..." : "Simpan Barang Masuk"}</button></div>
+                <div className="drawer-foot"><button type="button" className="btn btn-ghost" onClick={receiptFromToolbar ? closeDrawer : () => setReceiptMode(false)} disabled={receiptSaving}>{receiptFromToolbar ? "Batal" : "Kembali"}</button><button type="submit" className="btn btn-primary" disabled={receiptSaving}>{receiptSaving ? "Menyimpan..." : "Simpan Barang Masuk"}</button></div>
               </form>
             ) : (
             <form onSubmit={submit} className="drawer-form" noValidate>
               {error ? <div className="form-error" role="alert">{error}</div> : null}
               <label className="afield"><span>Cabang tujuan *</span><select value={branchId} onChange={(event) => { setBranchId(event.target.value); setRequestId(""); }} required>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.nama_cabang}</option>)}</select></label>
               <label className="afield"><span>Produk (Frame / Lensa) *</span><select value={productId} onChange={(event) => { setProductId(event.target.value); setRequestId(""); }} required>{products.map((product) => <option key={product.id} value={product.id}>{product.kode_barang} — {product.nama_barang} · tersedia {product.available} (pusat {product.stok_pusat})</option>)}</select></label>
-              {selectedProduct && selectedProduct.available === 0 ? <div className="form-error">Stok pusat tersedia 0 unit. Catat barang masuk pusat sebelum membuat alokasi.<button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={openReceipt}><PackagePlus size={14} />Catat Barang Masuk Pusat</button></div> : null}
+              {selectedProduct && selectedProduct.available === 0 ? <div className="form-error">Stok pusat tersedia 0 unit. Catat barang masuk pusat sebelum membuat alokasi.<button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={() => openReceipt(false)}><PackagePlus size={14} />Catat Barang Masuk Pusat</button></div> : null}
               <label className="afield"><span>Hubungkan ke pengajuan (opsional)</span><select value={requestId} onChange={(event) => { setRequestId(event.target.value); const selected = eligibleRequests.find((request) => String(request.id_pengajuan) === event.target.value); if (selected) setQuantity(String(selected.sisa ?? selected.jumlah_diminta - selected.jumlah_dialokasikan)); }}><option value="">Tanpa pengajuan</option>{eligibleRequests.map((request) => <option key={request.id_pengajuan} value={request.id_pengajuan}>{request.kode_pengajuan} · sisa {request.sisa}</option>)}</select></label>
               <label className="afield"><span>Jumlah dialokasikan *</span><input inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>
               <div className="section-desc">Tersedia di pusat: {selectedProduct?.available ?? 0} unit{selectedRequestRemaining !== null ? ` · sisa pengajuan: ${selectedRequestRemaining} unit` : ""}</div>
