@@ -86,6 +86,7 @@ $routes->group('api', [
         $routes->get('alokasi-stok/opsi', 'OwnerStockFlowApi::allocationOptions');
         $routes->get('alokasi-stok', 'OwnerStockFlowApi::allocations');
         $routes->post('alokasi-stok', 'OwnerStockFlowApi::createAllocation');
+        $routes->post('stok-pusat/masuk', 'OwnerStockFlowApi::recordCentralReceipt');
     });
 });
 

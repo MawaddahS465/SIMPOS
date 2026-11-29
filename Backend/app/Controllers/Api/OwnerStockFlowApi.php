@@ -38,6 +38,18 @@ class OwnerStockFlowApi extends BaseController
         return (int) session()->get('user_id');
     }
 
+    private function centralBranchId(): ?int
+    {
+        $row = db_connect()->table('cabang')
+            ->select('id')
+            ->where('kode_cabang', 'PST')
+            ->where('deleted_at', null)
+            ->get()
+            ->getRowArray();
+
+        return isset($row['id']) ? (int) $row['id'] : null;
+    }
+
     private function requestRows(): array
     {
         $rows = db_connect()->table('pengajuan_stok p')
@@ -305,5 +317,124 @@ class OwnerStockFlowApi extends BaseController
         $row = $db->table('alokasi_stok')->where('id_alokasi', $allocationId)->get()->getRowArray();
 
         return $this->success(['id_alokasi' => $allocationId, 'kode_alokasi' => $row['kode_alokasi']], 201);
+    }
+
+    public function recordCentralReceipt(): ResponseInterface
+    {
+        $data = $this->input();
+        if ($data === null) {
+            return $this->failure(400, 'Body JSON tidak valid.');
+        }
+
+        $productId = filter_var($data['productId'] ?? null, FILTER_VALIDATE_INT);
+        $quantity = filter_var($data['quantity'] ?? null, FILTER_VALIDATE_INT);
+        $reference = $data['reference'] ?? '';
+        $note = $data['note'] ?? '';
+        $key = $data['idempotencyKey'] ?? null;
+        if (
+            ! $productId || $quantity === false || $quantity < 1 || $quantity > 100000
+            || ! is_string($reference) || mb_strlen($reference) > 100
+            || ! is_string($note) || mb_strlen($note) > 2000
+            || ! is_string($key) || mb_strlen($key) < 8 || mb_strlen($key) > 80
+        ) {
+            return $this->failure(422, 'Produk, jumlah masuk, atau referensi tidak valid.');
+        }
+
+        $centralId = $this->centralBranchId();
+        if ($centralId === null) {
+            return $this->failure(409, 'Gudang pusat belum dikonfigurasi.');
+        }
+
+        $db = db_connect();
+        $eventKey = 'pusat-receipt-' . $key;
+        $existing = $db->table('mutasi_stok')->where('event_key', $eventKey)->get()->getRowArray();
+        if ($existing !== null) {
+            return $this->success([
+                'barang_id'     => (int) $existing['barang_id'],
+                'saldo_sebelum' => (int) $existing['saldo_sebelum'],
+                'saldo_sesudah' => (int) $existing['saldo_sesudah'],
+                'duplicate'     => true,
+            ]);
+        }
+
+        $db->transBegin();
+        try {
+            $product = $db->table('barang')
+                ->select('id, kode_barang, nama_barang')
+                ->where('id', $productId)
+                ->where('status', 'aktif')
+                ->get()
+                ->getRowArray();
+            if ($product === null) {
+                $db->transRollback();
+                return $this->failure(422, 'Produk tidak ditemukan atau tidak aktif.');
+            }
+
+            $now = date('Y-m-d H:i:s');
+            $db->query(
+                'INSERT INTO stok_pusat (barang_id, jumlah_stok, created_at, updated_at)
+                 VALUES (?, 0, ?, ?)
+                 ON DUPLICATE KEY UPDATE updated_at = VALUES(updated_at)',
+                [$productId, $now, $now]
+            );
+            $center = $db->query('SELECT jumlah_stok FROM stok_pusat WHERE barang_id = ? FOR UPDATE', [$productId])->getRowArray();
+            if ($center === null) {
+                throw new \RuntimeException('Saldo gudang pusat tidak tersedia.');
+            }
+
+            $before = (int) $center['jumlah_stok'];
+            $after = $before + $quantity;
+            $db->table('stok_pusat')
+                ->where('barang_id', $productId)
+                ->update(['jumlah_stok' => $after, 'updated_at' => $now]);
+
+            $ref = trim($reference);
+            if ($ref === '') {
+                $ref = 'Penerimaan pusat';
+            }
+            $cleanNote = trim($note);
+            if ($cleanNote !== '') {
+                $ref .= ' | ' . $cleanNote;
+            }
+
+            $db->table('mutasi_stok')->insert([
+                'cabang_id'     => $centralId,
+                'barang_id'     => $productId,
+                'pengguna_id'   => $this->userId(),
+                'arah'          => 'IN',
+                'sumber'        => 'Penerimaan Pusat',
+                'jumlah'        => $quantity,
+                'saldo_sebelum' => $before,
+                'saldo_sesudah' => $after,
+                'referensi'     => mb_substr($ref, 0, 100),
+                'event_key'     => $eventKey,
+                'created_at'    => $now,
+            ]);
+
+            if (! $db->transStatus() || ! $db->transCommit()) {
+                throw new \RuntimeException('Penerimaan gudang pusat gagal disimpan.');
+            }
+        } catch (Throwable $error) {
+            $db->transRollback();
+            $existing = $db->table('mutasi_stok')->where('event_key', $eventKey)->get()->getRowArray();
+            if ($existing !== null) {
+                return $this->success([
+                    'barang_id'     => (int) $existing['barang_id'],
+                    'saldo_sebelum' => (int) $existing['saldo_sebelum'],
+                    'saldo_sesudah' => (int) $existing['saldo_sesudah'],
+                    'duplicate'     => true,
+                ]);
+            }
+
+            log_message('error', 'Gagal mencatat barang masuk pusat: {message}', ['message' => $error->getMessage()]);
+            return $this->failure(500, 'Barang masuk gudang pusat gagal disimpan.');
+        }
+
+        return $this->success([
+            'barang_id'     => $productId,
+            'saldo_sebelum' => $before,
+            'saldo_sesudah' => $after,
+            'duplicate'     => false,
+        ], 201);
     }
 }
