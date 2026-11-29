@@ -38,12 +38,8 @@ jobs:
         run: bash .github/scripts/prepare-backend.sh
 
       - name: Unggah backend ke /htdocs/
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          local-dir: stage-backend/
-          server-dir: /htdocs/
-          dangerous-clean-slate: false
-          log-level: minimal
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: bash .github/scripts/upload-backend.sh
