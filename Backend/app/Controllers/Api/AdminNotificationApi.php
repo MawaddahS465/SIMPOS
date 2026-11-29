@@ -9,6 +9,17 @@ class AdminNotificationApi extends BaseController
 {
     public function index(): ResponseInterface
     {
+        return $this->build('admin');
+    }
+
+    public function kasir(): ResponseInterface
+    {
+        return $this->build('kasir');
+    }
+
+    private function build(string $role): ResponseInterface
+    {
+        $prefix   = $role === 'kasir' ? '' : '/admin';
         $branchId = (int) session()->get('cabang_id');
         $db       = db_connect();
 
@@ -56,13 +67,13 @@ class AdminNotificationApi extends BaseController
                 'id'    => 'po-' . $order['id_po'],
                 'title' => 'PO baru',
                 'sub'   => $order['kode_po'] . ' · ' . ($order['nama_pelanggan'] ?: 'Pelanggan'),
-                'to'    => '/admin/pemesanan/' . $order['id_po'],
+                'to'    => $prefix . '/pemesanan/' . $order['id_po'],
                 'tone'  => 'info',
                 'icon'  => 'po',
             ];
         }
 
-        foreach ($lowStock as $product) {
+        foreach ($role === 'kasir' ? [] : $lowStock as $product) {
             $notifications[] = [
                 'id'    => 'stok-' . $product['id'],
                 'title' => 'Stok menipis',
@@ -73,12 +84,12 @@ class AdminNotificationApi extends BaseController
             ];
         }
 
-        foreach ($pendingRequests as $request) {
+        foreach ($role === 'kasir' ? [] : $pendingRequests as $request) {
             $notifications[] = [
                 'id'    => 'pengajuan-' . $request['id_pengajuan'],
                 'title' => 'Pengajuan stok menunggu',
                 'sub'   => $request['kode_pengajuan'] . ' · ' . $request['nama_barang'],
-                'to'    => '/admin/pengajuan',
+                'to'    => $role === 'kasir' ? '/pemesanan' : '/admin/pengajuan',
                 'tone'  => 'warn',
                 'icon'  => 'request',
             ];

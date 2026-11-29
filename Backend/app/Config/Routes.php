@@ -13,7 +13,11 @@ $routes->group('api', [
     $routes->get('me', 'AuthApi::me');
     $routes->post('logout', 'AuthApi::logout');
 
+    // Identitas toko dipakai semua peran (struk, notifikasi, tampilan).
+    $routes->get('toko/pengaturan', 'TokoApi::settings');
+
     $routes->group('kasir', ['filter' => 'api-role:kasir'], static function ($routes): void {
+        $routes->get('notifikasi', 'AdminNotificationApi::kasir');
         $routes->get('katalog', 'KasirApi::catalog');
 
         $routes->get('pelanggan', 'KasirApi::customers');

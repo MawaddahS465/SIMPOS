@@ -541,6 +541,26 @@ class KasirApi extends BaseController
             return $this->failure(400, 'Body JSON tidak valid.');
         }
 
+        // Kunci unik sekali pakai: mencegah transaksi dobel bila klien mengirim ulang.
+        $idem = $data['idempotencyKey'] ?? '';
+        if (! is_string($idem) || preg_match('/^[A-Za-z0-9_-]{16,100}$/', $idem) !== 1) {
+            return $this->failure(422, 'Kunci idempotensi tidak valid.');
+        }
+        $db = db_connect();
+        $existing = $db->table('transaksi')
+            ->select('id_transaksi')
+            ->where('idempotency_key', $idem)
+            ->get()
+            ->getRowArray();
+        if ($existing !== null) {
+            $transactionId = (int) $existing['id_transaksi'];
+            return $this->success([
+                'transaction' => (new TransaksiModel())->riwayatSatuCabang($this->branchId(), $transactionId),
+                'items'       => (new TransaksiModel())->detail($transactionId),
+                'replayed'    => true,
+            ], 200);
+        }
+
         $cart    = $this->cartData();
         $summary = $this->cartSummary();
         if ($summary['rows'] === []) {
@@ -588,6 +608,7 @@ class KasirApi extends BaseController
             $transactionModel = new TransaksiModel();
             $transactionId    = (int) $transactionModel->insert([
                 'kode_transaksi'    => 'TMP-' . bin2hex(random_bytes(8)),
+                'idempotency_key'   => $idem,
                 'pelanggan_id'      => (int) $customerId,
                 'cabang_id'         => $this->branchId(),
                 'pengguna_id'       => $this->userId(),
