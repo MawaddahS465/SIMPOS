@@ -277,7 +277,7 @@ class OwnerStockFlowApi extends BaseController
 
             $now = date('Y-m-d H:i:s');
             $db->table('alokasi_stok')->insert([
-                'kode_alokasi'   => 'DIST-' . date('YmdHis') . '-' . strtoupper(bin2hex(random_bytes(2))),
+                'kode_alokasi'   => 'DIST-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(2))),
                 'cabang_id'      => $branchId,
                 'pengajuan_id'   => $requestId,
                 'pemilik_id'     => $this->userId(),
