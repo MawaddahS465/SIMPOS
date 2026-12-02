@@ -1,4 +1,4 @@
-name: Deploy frontend ke InfinityFree
+﻿name: Deploy frontend ke InfinityFree
 
 # Build SPA lalu unggah hasilnya ke /htdocs/app lewat FTP.
 # Tidak menyentuh backend PHP, .env, atau database di server.
@@ -10,7 +10,7 @@ name: Deploy frontend ke InfinityFree
 
 on:
   push:
-    branches: [frontend]
+    branches: [main, frontend]
   workflow_dispatch:
 
 concurrency:
@@ -46,18 +46,19 @@ jobs:
       - name: Build SPA
         working-directory: Frontend
         env:
-          # Same-origin: SPA memanggil /api pada host yang sama.
-          VITE_API_BASE_URL: /
+          # Semua aplikasi berada di /main: SPA /main/app/, API /main/api/.
+          VITE_API_BASE_URL: /main
+          VITE_PUBLIC_BASE: /main/app/
         run: npm run build
 
-      - name: Unggah hasil build ke /htdocs/app
+      - name: Unggah hasil build ke /htdocs/main/app
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
           local-dir: Backend/public/app/
-          server-dir: /htdocs/app/
+          server-dir: /htdocs/main/app/
           dangerous-clean-slate: false
           log-level: minimal
 
