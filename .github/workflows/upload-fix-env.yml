@@ -1,0 +1,28 @@
+name: Unggah helper pindah folder (sekali pakai)
+
+on:
+  push:
+    branches: [frontend]
+
+permissions:
+  contents: read
+
+jobs:
+  unggah:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unggah helper ke /htdocs/main/
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          cd Backend/deploy-once
+          for f in *.php; do
+            curl --fail --silent --show-error --ftp-create-dirs \
+              --user "${FTP_USERNAME}:${FTP_PASSWORD}" \
+              --upload-file "$f" \
+              "ftp://${FTP_SERVER}/htdocs/main/$f"
+          done
