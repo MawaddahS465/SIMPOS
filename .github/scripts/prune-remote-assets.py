@@ -1,4 +1,4 @@
-﻿"""Hapus aset build lama di /htdocs/app/assets pada hosting InfinityFree.
+"""Hapus aset build lama di /htdocs/app/assets pada hosting InfinityFree.
 
 Nama berkas Vite memakai hash, jadi setiap build menghasilkan nama baru dan
 berkas lama akan menumpuk bila tidak dibersihkan. Skrip ini hanya menghapus

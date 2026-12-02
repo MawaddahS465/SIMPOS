@@ -1,4 +1,4 @@
-﻿name: Deploy frontend ke InfinityFree
+name: Deploy frontend ke InfinityFree
 
 # Build SPA lalu unggah hasilnya ke /htdocs/app lewat FTP.
 # Tidak menyentuh backend PHP, .env, atau database di server.
