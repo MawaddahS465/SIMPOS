@@ -93,9 +93,12 @@ $routes->group('api', [
 // Backend hanya menyediakan API dan frontend React hasil build.
 // Build Vite memakai base /app/, sehingga alias /login diarahkan ke /app/login.
 // Redirect memakai Location relatif agar tetap benar saat diakses lewat tunnel.
-$appLoginRedirect = static fn () => service('response')
-    ->setStatusCode(302)
-    ->setHeader('Location', '/app/login');
+$appLoginRedirect = static function () {
+    $base = rtrim((string) config('App')->baseURL, '/');
+    return service('response')
+        ->setStatusCode(302)
+        ->setHeader('Location', $base . '/app/login');
+};
 
 $routes->get('/', $appLoginRedirect);
 $routes->get('login', $appLoginRedirect);

@@ -10,7 +10,7 @@ import os
 import pathlib
 import sys
 
-REMOTE_ASSETS = "/htdocs/app/assets"
+REMOTE_ASSETS = "/htdocs/main/app/assets"
 
 
 def main() -> int:

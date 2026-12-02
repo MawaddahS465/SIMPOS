@@ -8,7 +8,7 @@ cd stage-backend
 
 find . -type f -print0 | xargs -0 -P 6 -I{} bash -c '
     file="$1"
-    remote="/htdocs/${file#./}"
+    remote="/htdocs/main/${file#./}"
     curl --fail --silent --show-error \
         --ftp-create-dirs \
         --connect-timeout 20 \
