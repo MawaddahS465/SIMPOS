@@ -9,7 +9,7 @@ cd stage-backend
 # InfinityFree membatasi koneksi FTP bersamaan; 2 worker + retry lebih aman.
 find . -type f -print0 | xargs -0 -P 2 -I{} bash -c '
     file="$1"
-    remote="/htdocs/main/${file#./}"
+    remote="/htdocs/${file#./}"
     curl --fail --silent --show-error \
         --ftp-create-dirs \
         --connect-timeout 30 \

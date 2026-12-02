@@ -2,8 +2,8 @@ name: Deploy SIMPOS ke InfinityFree
 
 # Satu workflow untuk seluruh aplikasi. Dipicu oleh push ke branch main.
 # Hasil:
-#   - frontend (SPA) -> /htdocs/main/app/
-#   - backend (CI4)  -> /htdocs/main/
+#   - frontend (SPA) -> /htdocs/app/
+#   - backend (CI4)  -> /htdocs/
 # Tidak menyentuh .env dan database di server.
 #
 # Secrets yang dipakai (di Settings > Secrets and variables > Actions):
@@ -48,8 +48,8 @@ jobs:
       - name: Build SPA
         working-directory: Frontend
         env:
-          VITE_API_BASE_URL: /main
-          VITE_PUBLIC_BASE: /main/app/
+          VITE_API_BASE_URL: /
+          VITE_PUBLIC_BASE: /app/
         run: npm run build
 
       # -------------------- BACKEND --------------------
@@ -68,21 +68,21 @@ jobs:
         run: bash .github/scripts/prepare-backend.sh
 
       # -------------------- UNGGAH --------------------
-      - name: Unggah backend ke /htdocs/main/
+      - name: Unggah backend ke /htdocs/
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
         run: bash .github/scripts/upload-backend.sh
 
-      - name: Unggah frontend ke /htdocs/main/app/
+      - name: Unggah frontend ke /htdocs/app/
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
           local-dir: Backend/public/app/
-          server-dir: /htdocs/main/app/
+          server-dir: /htdocs/app/
           dangerous-clean-slate: false
           log-level: minimal
 
