@@ -81,6 +81,27 @@ const METHOD_ICON: Record<PaymentMethod, typeof Banknote> = {
 const methodShort = (method: PaymentMethod) =>
   method === "Kartu Debit/Kredit" ? "Kartu" : method;
 
+function toTransaction(row: ApiTransaction): Transaction {
+  const dateTime = new Date(row.tanggal_transaksi.replace(" ", "T"));
+  return {
+    id: String(row.id_transaksi),
+    date: dateTime.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" }),
+    time: dateTime.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(".", ":"),
+    no: row.kode_transaksi,
+    customer: row.nama_pelanggan ?? "-",
+    phone: row.no_hp ?? "-",
+    type: row.jenis === "pembelian" ? "Pembelian" : "Pemesanan",
+    total: Number(row.total),
+    discount: Number(row.diskon),
+    tax: Number(row.pajak),
+    paid: Number(row.jumlah_bayar ?? row.total),
+    change: Math.max(0, Number(row.jumlah_bayar ?? row.total) - Number(row.total)),
+    status: row.status === "dibatalkan" ? "Dibatalkan" : row.status === "pending" ? "Pending" : "Selesai",
+    branchId: BRANCH_ID,
+    method: (row.metode_pembayaran ?? "Tunai") as PaymentMethod,
+  };
+}
+
 type StrukBodyProps = {
   trx: Transaction;
   storeName: string;
@@ -205,30 +226,38 @@ export default function RiwayatPage() {
 
   const range = resolveRiwayatRange(period, customFrom, customTo);
 
+  // Tagihan Midtrans yang ditinggal kasir (tab Snap ditutup) baru diketahui
+  // saat statusnya dicek. Sapu sekali tiap halaman ini dibuka supaya
+  // transaksi pending tidak menggantung.
+  const syncPendingMidtrans = async (rows: ApiTransaction[]) => {
+    const pending = rows.filter((row) => row.status === "pending" && row.midtrans_order_id);
+    if (pending.length === 0) return;
+
+    let changed = false;
+    for (const row of pending.slice(0, 10)) {
+      try {
+        const result = await kasirApi.midtransStatus(String(row.midtrans_order_id));
+        if (result.status !== "pending") changed = true;
+      } catch {
+        // Biarkan pending; akan dicoba lagi saat halaman dibuka berikutnya.
+      }
+    }
+
+    if (!changed) return;
+    try {
+      const fresh = await kasirApi.transactions();
+      setTransactions(fresh.map(toTransaction));
+    } catch {
+      // Gagal memuat ulang: daftar lama tetap dipakai.
+    }
+  };
+
   const loadTransactions = async () => {
     try {
       const rows = await kasirApi.transactions();
-      setTransactions(rows.map((row: ApiTransaction): Transaction => {
-        const dateTime = new Date(row.tanggal_transaksi.replace(" ", "T"));
-        return {
-          id: String(row.id_transaksi),
-          date: dateTime.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" }),
-          time: dateTime.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(".", ":"),
-          no: row.kode_transaksi,
-          customer: row.nama_pelanggan ?? "-",
-          phone: row.no_hp ?? "-",
-          type: row.jenis === "pembelian" ? "Pembelian" : "Pemesanan",
-          total: Number(row.total),
-          discount: Number(row.diskon),
-          tax: Number(row.pajak),
-          paid: Number(row.jumlah_bayar ?? row.total),
-          change: Math.max(0, Number(row.jumlah_bayar ?? row.total) - Number(row.total)),
-          status: row.status === "dibatalkan" ? "Dibatalkan" : row.status === "pending" ? "Pending" : "Selesai",
-          branchId: BRANCH_ID,
-          method: (row.metode_pembayaran ?? "Tunai") as PaymentMethod,
-        };
-      }));
+      setTransactions(rows.map(toTransaction));
       setLoadError("");
+      void syncPendingMidtrans(rows);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "Riwayat transaksi gagal dimuat dari database.");
     } finally {

@@ -109,6 +109,8 @@ export type ApiTransaction = {
   metode_pembayaran: string | null;
   jumlah_bayar: number | null;
   status_bayar: string | null;
+  midtrans_order_id?: string | null;
+  midtrans_status?: string | null;
 };
 
 export type ApiTransactionItem = {
