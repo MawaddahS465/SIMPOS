@@ -98,6 +98,15 @@ export default function CheckoutPage() {
   const [recipe, setRecipe] = useState<ApiRecipe | null>(null);
   const [po, setPo] = useState<KasirPo | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [gatewayOrder, setGatewayOrder] = useState<string | null>(
+    () => params.get("order") ?? params.get("order_id"),
+  );
+  const [gateway, setGateway] = useState<{
+    status: "pending" | "lunas" | "gagal";
+    midtrans: string;
+    transactionId?: number;
+  } | null>(null);
+  const [gatewayError, setGatewayError] = useState<string | null>(null);
   // Dibuat sekali saat halaman dibuka, dipakai ulang bila klik tombol diulang.
   const idempotencyKey = useRef<string>(
     globalThis.crypto?.randomUUID?.() ?? `chk-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -192,6 +201,8 @@ export default function CheckoutPage() {
   // Jangan biarkan langkah lanjutan terbuka tanpa produk/pelanggan.
   useEffect(() => {
     if (cart.receipt) return;
+    // Halaman status pembayaran gateway tetap boleh dibuka tanpa keranjang.
+    if (gatewayOrder) return;
     if (cart.items.length === 0) {
       navigate("/transaksi-baru", { replace: true });
       return;
@@ -199,7 +210,7 @@ export default function CheckoutPage() {
     if (step !== "customer" && !cart.customer) {
       setParams({}, { replace: true });
     }
-  }, [cart.receipt, cart.items.length, cart.customer, step, navigate, setParams]);
+  }, [cart.receipt, cart.items.length, cart.customer, step, navigate, setParams, gatewayOrder]);
 
   const customer = cart.customer;
 
@@ -398,6 +409,158 @@ export default function CheckoutPage() {
       setIsSaving(false);
     }
   };
+
+  // Polling status: hosting gratis menolak webhook, jadi kasir menanyakan langsung.
+  useEffect(() => {
+    if (!gatewayOrder) return;
+    let active = true;
+    let timer: number | undefined;
+
+    const check = async () => {
+      try {
+        const res = await kasirApi.midtransStatus(gatewayOrder);
+        if (!active) return;
+        setGateway({ status: res.status, midtrans: res.midtrans, transactionId: res.transaction?.id_transaksi });
+        setGatewayError(null);
+
+        if (res.status === "pending") {
+          timer = window.setTimeout(check, 5000);
+        } else {
+          await kasirApi.clearCart().catch(() => undefined);
+        }
+      } catch (error) {
+        if (!active) return;
+        setGatewayError(error instanceof Error ? error.message : "Gagal memeriksa status pembayaran.");
+        timer = window.setTimeout(check, 8000);
+      }
+    };
+
+    check();
+
+    return () => {
+      active = false;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [gatewayOrder]);
+
+  const payWithMidtrans = async () => {
+    const customerId = Number(cart.customer?.id);
+    if (!Number.isSafeInteger(customerId) || customerId <= 0) {
+      setWarning("Pilih pelanggan terlebih dahulu.");
+      return;
+    }
+
+    setWarning(null);
+    setGatewayError(null);
+    setIsSaving(true);
+
+    try {
+      await kasirApi.clearCart();
+      for (const item of cart.items) {
+        await kasirApi.setCartItem(Number(item.id), item.qty);
+      }
+
+      const res = await kasirApi.createMidtransPayment({
+        customerId,
+        paymentMethod: cart.method,
+        discountAmount: cart.discount,
+        idempotencyKey: idempotencyKey.current,
+      });
+
+      setGatewayOrder(res.orderId);
+      window.location.assign(res.redirectUrl);
+    } catch (error) {
+      setWarning(
+        error instanceof ApiError
+          ? error.message
+          : error instanceof Error
+            ? error.message
+            : "Gagal membuat tagihan pembayaran.",
+      );
+      setIsSaving(false);
+    }
+  };
+
+  if (gatewayOrder) {
+    const status = gateway?.status ?? "pending";
+    const labelMidtrans: Record<string, string> = {
+      not_created: "Menunggu metode dipilih",
+      pending: "Menunggu pembayaran",
+      settlement: "Pembayaran diterima",
+      capture: "Pembayaran diterima",
+      expire: "Tagihan kedaluwarsa",
+      cancel: "Dibatalkan",
+      deny: "Ditolak",
+      failure: "Gagal",
+    };
+
+    return (
+      <div className="page co-flow">
+        <CheckoutSteps current={status === "lunas" ? 5 : 4} />
+
+        <section className="co-card co-pay-card">
+          <div className="section-head">
+            <div>
+              <h2>Status Pembayaran</h2>
+              <div className="section-desc">Tagihan {gatewayOrder}</div>
+            </div>
+          </div>
+
+          <div className={`notice ${status === "lunas" ? "notice-ok" : ""}`} role="status">
+            {status === "lunas" ? (
+              <ClipboardList size={16} />
+            ) : status === "gagal" ? (
+              <TriangleAlert size={16} />
+            ) : (
+              <QrCode size={16} />
+            )}
+            <span>
+              {status === "lunas"
+                ? "Pembayaran berhasil. Transaksi tercatat lunas dan stok sudah dipotong."
+                : status === "gagal"
+                  ? "Pembayaran tidak berhasil. Tagihan ditutup dan stok tidak berubah."
+                  : "Menunggu pembayaran. Selesaikan di halaman Midtrans; status diperbarui otomatis."}
+            </span>
+          </div>
+
+          <div className="co-pay-totals">
+            <div className="sum-row">
+              <span>Status Midtrans</span>
+              <b>{labelMidtrans[gateway?.midtrans ?? "pending"] ?? gateway?.midtrans}</b>
+            </div>
+          </div>
+
+          {gatewayError ? (
+            <div className="notice">
+              <TriangleAlert size={16} />
+              {gatewayError}
+            </div>
+          ) : null}
+
+          <div className="co-flow-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setGatewayOrder(null)}>
+              <ArrowLeft size={16} />
+              Kembali
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                if (status === "lunas" && gateway?.transactionId) {
+                  navigate(`/transaksi-berhasil?id=${gateway.transactionId}`);
+                  return;
+                }
+                setGatewayOrder(null);
+              }}
+            >
+              {status === "lunas" ? "Lihat Struk" : status === "gagal" ? "Transaksi Baru" : "Tutup"}
+              <ArrowRight size={16} />
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   const poNotice = po ? (
     <div className="notice notice-ok" role="status">
@@ -836,6 +999,16 @@ export default function CheckoutPage() {
           <div className="notice">
             <TriangleAlert size={16} />
             {warning}
+          </div>
+        ) : null}
+
+        {cart.method !== "Tunai" && !cart.poId ? (
+          <div className="notice" style={{ alignItems: "center", gap: 10 }}>
+            <QrCode size={16} />
+            <span style={{ flex: 1 }}>Pembayaran non-tunai bisa diverifikasi otomatis lewat Midtrans.</span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={payWithMidtrans} disabled={isSaving}>
+              Bayar via Midtrans
+            </button>
           </div>
         ) : null}
 

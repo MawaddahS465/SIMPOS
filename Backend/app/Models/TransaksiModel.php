@@ -13,6 +13,8 @@ class TransaksiModel extends Model
     protected $allowedFields = [
         'kode_transaksi', 'pelanggan_id', 'cabang_id', 'pengguna_id', 'jenis',
         'tanggal_transaksi', 'total', 'diskon', 'pajak', 'status',
+        'idempotency_key', 'midtrans_order_id', 'midtrans_status',
+        'midtrans_token', 'midtrans_redirect',
     ];
 
     /**

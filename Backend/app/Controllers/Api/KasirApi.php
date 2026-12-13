@@ -3,6 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
+use App\Libraries\MidtransService;
 use App\Models\BarangModel;
 use App\Models\DetailTransaksiModel;
 use App\Models\PembayaranModel;
@@ -679,6 +680,388 @@ class KasirApi extends BaseController
             'transaction' => $transaction,
             'items'       => (new TransaksiModel())->detail($transactionId),
         ], 201);
+    }
+
+    /**
+     * Membuat tagihan Midtrans (Snap) untuk isi keranjang saat ini.
+     *
+     * Stok belum dipotong di sini: transaksi berstatus pending sampai
+     * pembayaran dikonfirmasi lewat midtransStatus().
+     */
+    public function createMidtransPayment(): ResponseInterface
+    {
+        $gateway = new MidtransService();
+        if (! $gateway->isConfigured()) {
+            return $this->failure(503, 'Payment gateway belum dikonfigurasi.');
+        }
+
+        $data = $this->input();
+        if ($data === null) {
+            return $this->failure(400, 'Body JSON tidak valid.');
+        }
+
+        $idem = $data['idempotencyKey'] ?? '';
+        if (! is_string($idem) || preg_match('/^[A-Za-z0-9_-]{16,100}$/', $idem) !== 1) {
+            return $this->failure(422, 'Kunci idempotensi tidak valid.');
+        }
+
+        $db       = db_connect();
+        $existing = $db->table('transaksi')
+            ->select('id_transaksi, midtrans_order_id, midtrans_redirect, total, status')
+            ->where('idempotency_key', $idem)
+            ->get()
+            ->getRowArray();
+
+        if ($existing !== null) {
+            if (($existing['midtrans_redirect'] ?? null) === null) {
+                return $this->failure(409, 'Kunci transaksi sudah dipakai pembayaran lain.');
+            }
+
+            return $this->success([
+                'orderId'     => (string) $existing['midtrans_order_id'],
+                'redirectUrl' => (string) $existing['midtrans_redirect'],
+                'total'       => (float) $existing['total'],
+                'status'      => (string) $existing['status'],
+                'replayed'    => true,
+            ]);
+        }
+
+        $summary = $this->cartSummary();
+        if ($summary['rows'] === []) {
+            return $this->failure(422, 'Keranjang masih kosong.');
+        }
+
+        $method = $this->stringField($data, 'paymentMethod', 'QRIS');
+        if ($method === null || ! in_array($method, self::PAYMENT_METHODS, true) || $method === 'Tunai') {
+            return $this->failure(422, 'Metode pembayaran gateway tidak valid.');
+        }
+
+        $discount = filter_var($data['discountAmount'] ?? 0, FILTER_VALIDATE_INT);
+        if ($discount === false || $discount < 0 || $discount > $summary['subtotal']) {
+            return $this->failure(422, 'Nominal diskon tidak valid.');
+        }
+
+        $total = (int) round($summary['subtotal'] - $discount);
+        if ($total < 1) {
+            return $this->failure(422, 'Total pembayaran tidak valid.');
+        }
+
+        $cart       = $this->cartData();
+        $customerId = filter_var($data['customerId'] ?? $cart['pelanggan_id'], FILTER_VALIDATE_INT);
+        $customer   = $customerId ? (new PelangganModel())->find((int) $customerId) : null;
+        if ($customer === null) {
+            return $this->failure(422, 'Pilih pelanggan yang valid terlebih dahulu.');
+        }
+
+        foreach ($summary['rows'] as $row) {
+            if ((int) $row['qty'] > (int) $row['stok']) {
+                return $this->failure(409, 'Stok ' . $row['nama_barang'] . ' tidak mencukupi.');
+            }
+        }
+
+        $orderId = 'SIMPOS-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(4)));
+        $date    = date('Y-m-d H:i:s');
+
+        $db->transBegin();
+
+        try {
+            $transactionModel = new TransaksiModel();
+            $transactionId    = (int) $transactionModel->insert([
+                'kode_transaksi'    => 'TMP-' . substr($orderId, -8),
+                'idempotency_key'   => $idem,
+                'pelanggan_id'      => (int) $customerId,
+                'cabang_id'         => $this->branchId(),
+                'pengguna_id'       => $this->userId(),
+                'jenis'             => 'pembelian',
+                'tanggal_transaksi' => $date,
+                'total'             => $total,
+                'diskon'            => (int) $discount,
+                'pajak'             => 0,
+                'status'            => 'pending',
+                'midtrans_order_id' => $orderId,
+                'midtrans_status'   => 'pending',
+            ], true);
+
+            if ($transactionId <= 0) {
+                throw new \RuntimeException('Gagal membuat transaksi.');
+            }
+
+            foreach ($summary['rows'] as $row) {
+                if (! $db->table('detail_transaksi')->insert([
+                    'transaksi_id' => $transactionId,
+                    'barang_id'    => (int) $row['id'],
+                    'jumlah'       => (int) $row['qty'],
+                    'harga'        => (float) $row['harga_jual'],
+                    'subtotal'     => (float) $row['subtotal'],
+                ])) {
+                    throw new \RuntimeException('Rincian transaksi gagal disimpan.');
+                }
+            }
+
+            if (! $db->transCommit()) {
+                throw new \RuntimeException('Transaksi gagal disimpan.');
+            }
+        } catch (Throwable $error) {
+            $db->transRollback();
+            log_message('error', 'Gagal menyiapkan transaksi Midtrans: {message}', ['message' => $error->getMessage()]);
+
+            return $this->failure(409, 'Transaksi gagal disiapkan. Silakan coba lagi.');
+        }
+
+        $items = [];
+        foreach ($summary['rows'] as $row) {
+            $items[] = [
+                'id'       => (string) $row['id'],
+                'price'    => (int) round((float) $row['harga_jual']),
+                'quantity' => (int) $row['qty'],
+                'name'     => mb_substr((string) $row['nama_barang'], 0, 50),
+            ];
+        }
+        if ($discount > 0) {
+            $items[] = [
+                'id'       => 'DISCOUNT',
+                'price'    => -(int) $discount,
+                'quantity' => 1,
+                'name'     => 'Diskon',
+            ];
+        }
+
+        $customerDetails = [
+            'first_name' => mb_substr((string) ($customer['nama_pelanggan'] ?? 'Pelanggan'), 0, 50),
+        ];
+        $phone = preg_replace('/[^0-9+]/', '', (string) ($customer['no_hp'] ?? ''));
+        if ($phone !== '') {
+            $customerDetails['phone'] = mb_substr($phone, 0, 20);
+        }
+
+        $payload = [
+            'transaction_details' => [
+                'order_id'     => $orderId,
+                'gross_amount' => $total,
+            ],
+            'item_details'     => $items,
+            'customer_details' => $customerDetails,
+            'callbacks'        => [
+                'finish' => base_url('app/checkout'),
+            ],
+        ];
+
+        try {
+            $snap = $gateway->createSnapTransaction($payload);
+        } catch (Throwable $error) {
+            $db->table('detail_transaksi')->where('transaksi_id', $transactionId)->delete();
+            $db->table('transaksi')->where('id_transaksi', $transactionId)->delete();
+            log_message('error', 'Midtrans menolak transaksi: {message}', ['message' => $error->getMessage()]);
+
+            return $this->failure(502, 'Gagal membuat tagihan ke Midtrans: ' . $error->getMessage());
+        }
+
+        $db->table('transaksi')->where('id_transaksi', $transactionId)->update([
+            'midtrans_token'    => $snap['token'],
+            'midtrans_redirect' => $snap['redirect_url'],
+        ]);
+
+        return $this->success([
+            'orderId'     => $orderId,
+            'redirectUrl' => $snap['redirect_url'],
+            'total'       => (float) $total,
+            'status'      => 'pending',
+        ], 201);
+    }
+
+    /**
+     * Polling status pembayaran. Dipakai karena hosting gratis menolak webhook.
+     */
+    public function midtransStatus(string $orderId): ResponseInterface
+    {
+        $orderId = trim($orderId);
+        if ($orderId === '' || preg_match('/^[A-Za-z0-9_-]{1,64}$/', $orderId) !== 1) {
+            return $this->failure(422, 'Nomor tagihan tidak valid.');
+        }
+
+        $db  = db_connect();
+        $row = $db->table('transaksi')
+            ->select('id_transaksi, status, midtrans_status, total')
+            ->where('midtrans_order_id', $orderId)
+            ->get()
+            ->getRowArray();
+
+        if ($row === null) {
+            return $this->failure(404, 'Tagihan tidak ditemukan.');
+        }
+
+        $transactionId = (int) $row['id_transaksi'];
+
+        if ($row['status'] === 'selesai') {
+            return $this->success([
+                'orderId'     => $orderId,
+                'status'      => 'lunas',
+                'midtrans'    => (string) ($row['midtrans_status'] ?? 'settlement'),
+                'transaction' => (new TransaksiModel())->riwayatSatuCabang($this->branchId(), $transactionId),
+            ]);
+        }
+
+        if ($row['status'] === 'dibatalkan') {
+            return $this->success([
+                'orderId'  => $orderId,
+                'status'   => 'gagal',
+                'midtrans' => (string) ($row['midtrans_status'] ?? 'expire'),
+            ]);
+        }
+
+        try {
+            $status = (new MidtransService())->transactionStatus($orderId);
+        } catch (Throwable $error) {
+            // Midtrans baru membuat transaksi setelah pembeli memilih metode bayar.
+            if (stripos($error->getMessage(), "doesn't exist") !== false) {
+                return $this->success([
+                    'orderId'  => $orderId,
+                    'status'   => 'pending',
+                    'midtrans' => 'not_created',
+                ]);
+            }
+
+            log_message('error', 'Gagal cek status Midtrans: {message}', ['message' => $error->getMessage()]);
+
+            return $this->failure(502, 'Status pembayaran belum dapat diperiksa.');
+        }
+
+        $transactionStatus = (string) ($status['transaction_status'] ?? '');
+        $fraudStatus       = (string) ($status['fraud_status'] ?? '');
+
+        if ($transactionStatus === 'settlement' || ($transactionStatus === 'capture' && $fraudStatus === 'accept')) {
+            try {
+                $this->finalizeMidtrans($transactionId, $orderId, $status);
+            } catch (Throwable $error) {
+                return $this->failure(409, 'Pembayaran diterima, tetapi transaksi gagal diselesaikan: ' . $error->getMessage());
+            }
+
+            return $this->success([
+                'orderId'     => $orderId,
+                'status'      => 'lunas',
+                'midtrans'    => $transactionStatus,
+                'transaction' => (new TransaksiModel())->riwayatSatuCabang($this->branchId(), $transactionId),
+            ]);
+        }
+
+        if (in_array($transactionStatus, ['expire', 'cancel', 'deny', 'failure'], true)) {
+            $db->table('transaksi')->where('id_transaksi', $transactionId)->update([
+                'status'          => 'dibatalkan',
+                'midtrans_status' => $transactionStatus,
+            ]);
+
+            return $this->success([
+                'orderId'  => $orderId,
+                'status'   => 'gagal',
+                'midtrans' => $transactionStatus,
+            ]);
+        }
+
+        $db->table('transaksi')->where('id_transaksi', $transactionId)->update([
+            'midtrans_status' => $transactionStatus !== '' ? $transactionStatus : 'pending',
+        ]);
+
+        return $this->success([
+            'orderId'  => $orderId,
+            'status'   => 'pending',
+            'midtrans' => $transactionStatus !== '' ? $transactionStatus : 'pending',
+        ]);
+    }
+
+    /**
+     * Ubah transaksi pending menjadi penjualan lunas: potong stok + catat pembayaran.
+     *
+     * @param array<string, mixed> $status Respons status dari Midtrans
+     */
+    private function finalizeMidtrans(int $transactionId, string $orderId, array $status): void
+    {
+        $db = db_connect();
+        $db->transBegin();
+
+        try {
+            $row = $db->table('transaksi')->where('id_transaksi', $transactionId)->get()->getRowArray();
+            if ($row === null) {
+                throw new \RuntimeException('Transaksi tidak ditemukan.');
+            }
+
+            if ($row['status'] === 'selesai') {
+                $db->transCommit();
+
+                return;
+            }
+
+            $items = $db->table('detail_transaksi d')
+                ->select('d.barang_id, d.jumlah, d.harga, b.nama_barang')
+                ->join('barang b', 'b.id = d.barang_id', 'left')
+                ->where('d.transaksi_id', $transactionId)
+                ->get()
+                ->getResultArray();
+
+            $date = date('Y-m-d H:i:s');
+            $code = 'TRX-' . date('Ymd') . '-' . str_pad((string) $transactionId, 3, '0', STR_PAD_LEFT);
+
+            $db->table('transaksi')->where('id_transaksi', $transactionId)->update([
+                'kode_transaksi'    => $code,
+                'tanggal_transaksi' => $date,
+                'status'            => 'selesai',
+                'midtrans_status'   => (string) ($status['transaction_status'] ?? 'settlement'),
+            ]);
+
+            foreach ($items as $item) {
+                $this->recordStockOut(
+                    $db,
+                    (int) $item['barang_id'],
+                    (int) $item['jumlah'],
+                    (string) ($item['nama_barang'] ?? 'Produk'),
+                    'Penjualan',
+                    $code,
+                    'sale-' . $transactionId . '-' . (int) $item['barang_id'],
+                    $date
+                );
+            }
+
+            $db->table('pembayaran')->where('transaksi_id', $transactionId)->delete();
+            if (! $db->table('pembayaran')->insert([
+                'transaksi_id'       => $transactionId,
+                'tanggal_pembayaran' => $date,
+                'metode_pembayaran'  => $this->midtransMethod($status),
+                'jumlah_bayar'       => (float) $row['total'],
+                'referensi'          => $orderId,
+                'status'             => 'lunas',
+                'created_at'         => $date,
+                'updated_at'         => $date,
+            ])) {
+                throw new \RuntimeException('Pembayaran gagal disimpan.');
+            }
+
+            if (! $db->transCommit()) {
+                throw new \RuntimeException('Transaksi gagal diselesaikan.');
+            }
+        } catch (Throwable $error) {
+            $db->transRollback();
+            log_message('error', 'Gagal menyelesaikan pembayaran Midtrans: {message}', ['message' => $error->getMessage()]);
+
+            throw $error;
+        }
+    }
+
+    /**
+     * Terjemahkan payment_type Midtrans ke metode pembayaran aplikasi.
+     *
+     * @param array<string, mixed> $status
+     */
+    private function midtransMethod(array $status): string
+    {
+        $type = strtolower((string) ($status['payment_type'] ?? ''));
+
+        return match ($type) {
+            'qris'                                    => 'QRIS',
+            'credit_card'                             => 'Kartu Debit/Kredit',
+            'bank_transfer', 'echannel', 'cakrawala'  => 'Transfer Bank',
+            'cstore'                                  => 'Tunai',
+            ''                                        => 'QRIS',
+            default                                   => 'E-Wallet',
+        };
     }
 
     public function transactions(): ResponseInterface

@@ -34,6 +34,10 @@ $routes->group('api', [
         $routes->post('keranjang/kosongkan', 'KasirApi::clearCart');
         $routes->post('checkout', 'KasirApi::checkout');
 
+        // Payment gateway Midtrans: buat tagihan, lalu polling status (tanpa webhook).
+        $routes->post('pembayaran/midtrans', 'KasirApi::createMidtransPayment');
+        $routes->get('pembayaran/midtrans/(:segment)', 'KasirApi::midtransStatus/$1');
+
         $routes->get('transaksi', 'KasirApi::transactions');
         $routes->get('transaksi/(:num)', 'KasirApi::transaction/$1');
 

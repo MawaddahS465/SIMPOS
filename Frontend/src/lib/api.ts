@@ -589,6 +589,18 @@ export const kasirApi = {
       method: "POST",
       body: payload,
     }),
+  createMidtransPayment: (payload: { customerId: number; paymentMethod: string; discountAmount: number; idempotencyKey: string }) =>
+    requestData<{ orderId: string; redirectUrl: string; total: number; status: string; replayed?: boolean }>(
+      "/api/kasir/pembayaran/midtrans",
+      { method: "POST", body: payload },
+    ),
+  midtransStatus: (orderId: string) =>
+    requestData<{
+      orderId: string;
+      status: "pending" | "lunas" | "gagal";
+      midtrans: string;
+      transaction?: ApiTransaction;
+    }>(`/api/kasir/pembayaran/midtrans/${encodeURIComponent(orderId)}`),
   transactions: () => requestData<ApiTransaction[]>("/api/kasir/transaksi"),
   orders: (status = "", query = "") => {
     const params = new URLSearchParams();
