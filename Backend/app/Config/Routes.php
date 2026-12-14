@@ -36,6 +36,7 @@ $routes->group('api', [
 
         // Payment gateway Midtrans: buat tagihan, lalu polling status (tanpa webhook).
         $routes->post('pembayaran/midtrans', 'KasirApi::createMidtransPayment');
+        $routes->get('pembayaran/midtrans/config', 'KasirApi::midtransConfig');
         $routes->get('pembayaran/midtrans/(:segment)', 'KasirApi::midtransStatus/$1');
 
         $routes->get('transaksi', 'KasirApi::transactions');

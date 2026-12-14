@@ -113,6 +113,11 @@ export type ApiTransaction = {
   midtrans_status?: string | null;
 };
 
+/** Kode bayar yang ditampilkan langsung di aplikasi (Core API). */
+export type MidtransChannel =
+  | { type: "qris"; qrString: string; qrUrl?: string; expiry?: string }
+  | { type: "va"; bank: string; vaNumber: string; expiry?: string };
+
 export type ApiTransactionItem = {
   barang_id: number;
   nama_barang: string;
@@ -591,16 +596,33 @@ export const kasirApi = {
       method: "POST",
       body: payload,
     }),
-  createMidtransPayment: (payload: { customerId: number; paymentMethod: string; discountAmount: number; idempotencyKey: string }) =>
-    requestData<{ orderId: string; redirectUrl: string; total: number; status: string; replayed?: boolean }>(
-      "/api/kasir/pembayaran/midtrans",
-      { method: "POST", body: payload },
+  createMidtransPayment: (payload: {
+    customerId: number;
+    paymentMethod: string;
+    bank?: string;
+    discountAmount: number;
+    idempotencyKey: string;
+  }) =>
+    requestData<{
+      orderId: string;
+      redirectUrl?: string | null;
+      snapToken?: string | null;
+      channel?: MidtransChannel | null;
+      total: number;
+      status: string;
+      replayed?: boolean;
+    }>("/api/kasir/pembayaran/midtrans", { method: "POST", body: payload }),
+  midtransConfig: () =>
+    requestData<{ configured: boolean; clientKey: string; snapJsUrl: string }>(
+      "/api/kasir/pembayaran/midtrans/config",
     ),
   midtransStatus: (orderId: string) =>
     requestData<{
       orderId: string;
       status: "pending" | "lunas" | "gagal";
       midtrans: string;
+      channel?: MidtransChannel | null;
+      redirectUrl?: string | null;
       transaction?: ApiTransaction;
     }>(`/api/kasir/pembayaran/midtrans/${encodeURIComponent(orderId)}`),
   transactions: () => requestData<ApiTransaction[]>("/api/kasir/transaksi"),

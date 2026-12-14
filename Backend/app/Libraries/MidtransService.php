@@ -35,6 +35,11 @@ class MidtransService
         return $this->config->snapBaseUrl();
     }
 
+    public function snapJsUrl(): string
+    {
+        return $this->config->snapJsUrl();
+    }
+
     /**
      * @param array<string, mixed> $payload
      *
@@ -52,6 +57,19 @@ class MidtransService
         }
 
         return ['token' => $token, 'redirect_url' => $redirect];
+    }
+
+    /**
+     * Buat transaksi Core API (QRIS / VA) supaya kode bayar bisa
+     * ditampilkan di dalam aplikasi tanpa halaman Snap.
+     *
+     * @param array<string, mixed> $payload
+     *
+     * @return array<string, mixed>
+     */
+    public function charge(array $payload): array
+    {
+        return $this->request('POST', $this->config->apiBaseUrl() . '/v2/charge', $payload);
     }
 
     /**
@@ -112,7 +130,13 @@ class MidtransService
                 ?? $decoded['error']
                 ?? 'Permintaan ditolak Midtrans.';
 
-            throw new RuntimeException((string) $message);
+            // 403 dari Core API berarti akun belum diizinkan charge, bukan salah payload.
+            if ($statusCode === 403) {
+                $message = 'Akun Midtrans menolak pembuatan kode bayar (Access denied). '
+                    . 'Aktifkan Core API / kanal pembayaran di dashboard Midtrans Sandbox.';
+            }
+
+            throw new MidtransException((string) $message, $statusCode);
         }
 
         return $decoded;

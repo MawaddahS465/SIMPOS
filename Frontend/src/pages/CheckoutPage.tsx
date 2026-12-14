@@ -6,8 +6,10 @@ import {
   ArrowRight,
   Banknote,
   Building2,
+  Check,
   ChevronRight,
   ClipboardList,
+  Copy,
   CreditCard,
   Eye,
   Glasses,
@@ -22,11 +24,19 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import QRCode from "qrcode";
 import type { Customer } from "../data/customers";
 import type { PaymentMethod } from "../data/mock";
 import { useCart } from "../context/CartContext";
 import { useAuth } from "../store/auth";
-import { ApiError, kasirApi, type ApiCustomer, type ApiProduct, type ApiRecipe } from "../lib/api";
+import {
+  ApiError,
+  kasirApi,
+  type ApiCustomer,
+  type ApiProduct,
+  type ApiRecipe,
+  type MidtransChannel,
+} from "../lib/api";
 import { mapApiPo, type KasirPo } from "../lib/po";
 import { Avatar, formatIDR } from "../components/ui";
 import "../styles/pages.css";
@@ -38,6 +48,55 @@ const METHODS: Array<{ id: PaymentMethod; label: string; desc: string; icon: typ
   { id: "QRIS", label: "QRIS", desc: "Pembayaran dengan QRIS", icon: QrCode },
   { id: "E-Wallet", label: "E-Wallet", desc: "OVO, GoPay, DANA, ShopeePay", icon: Wallet },
 ];
+
+/** Bank yang nomor VA-nya bisa langsung ditampilkan di kasir. */
+const BANKS = [
+  { id: "bca", label: "BCA" },
+  { id: "bni", label: "BNI" },
+  { id: "bri", label: "BRI" },
+  { id: "permata", label: "Permata" },
+];
+
+function formatExpiry(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value.replace(" ", "T"));
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+}
+
+type SnapHandler = (token: string, options: { embedId: string }) => void;
+
+type SnapWindow = Window & {
+  snap?: {
+    embed?: SnapHandler;
+    pay?: SnapHandler;
+    hide?: () => void;
+    show?: () => void;
+  };
+};
+
+let snapLoader: Promise<void> | null = null;
+
+/** snap.js dimuat sekali per halaman, memakai Client Key publik dari server. */
+function loadSnap(snapUrl: string, clientKey: string): Promise<void> {
+  if ((window as SnapWindow).snap) return Promise.resolve();
+  if (snapLoader) return snapLoader;
+
+  snapLoader = new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = snapUrl;
+    script.dataset.clientKey = clientKey;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      snapLoader = null;
+      reject(new Error("Gagal memuat panel pembayaran Midtrans."));
+    };
+    document.body.appendChild(script);
+  });
+
+  return snapLoader;
+}
 
 const FLOW_STEPS = ["Pilih Produk", "Pilih Pelanggan", "Konfirmasi", "Pembayaran", "Selesai"] as const;
 
@@ -107,6 +166,15 @@ export default function CheckoutPage() {
     transactionId?: number;
   } | null>(null);
   const [gatewayError, setGatewayError] = useState<string | null>(null);
+  const [channel, setChannel] = useState<MidtransChannel | null>(null);
+  const [qrImage, setQrImage] = useState<string | null>(null);
+  const [copiedVa, setCopiedVa] = useState(false);
+  // Jalur cadangan: akun Midtrans yang belum mengizinkan Core API dibayar
+  // lewat panel Snap yang ditanam di halaman ini.
+  const [snapToken, setSnapToken] = useState<string | null>(null);
+  const [snapRedirectUrl, setSnapRedirectUrl] = useState<string | null>(null);
+  const [snapError, setSnapError] = useState<string | null>(null);
+  const embeddedToken = useRef<string | null>(null);
   // Dibuat sekali saat halaman dibuka, dipakai ulang bila klik tombol diulang.
   const idempotencyKey = useRef<string>(
     globalThis.crypto?.randomUUID?.() ?? `chk-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -421,6 +489,8 @@ export default function CheckoutPage() {
         const res = await kasirApi.midtransStatus(gatewayOrder);
         if (!active) return;
         setGateway({ status: res.status, midtrans: res.midtrans, transactionId: res.transaction?.id_transaksi });
+        if (res.channel) setChannel(res.channel);
+        if (res.redirectUrl) setSnapRedirectUrl(res.redirectUrl);
         setGatewayError(null);
 
         if (res.status === "pending") {
@@ -443,7 +513,85 @@ export default function CheckoutPage() {
     };
   }, [gatewayOrder]);
 
-  const payWithMidtrans = async () => {
+  // QR ditampilkan langsung di kasir; tidak perlu halaman Snap.
+  useEffect(() => {
+    if (channel?.type !== "qris") {
+      setQrImage(null);
+      return;
+    }
+
+    let active = true;
+    QRCode.toDataURL(channel.qrString, { margin: 1, width: 280 })
+      .then((url) => {
+        if (active) setQrImage(url);
+      })
+      .catch(() => {
+        if (active) setQrImage(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [channel]);
+
+  // Jalur cadangan: panel Snap ditanam di halaman ini saat akun belum boleh Core API.
+  useEffect(() => {
+    if (!gatewayOrder || !snapToken || channel) return;
+    if (gateway?.status === "lunas" || gateway?.status === "gagal") return;
+    if (embeddedToken.current === snapToken) return;
+
+    let active = true;
+    (async () => {
+      try {
+        const config = await kasirApi.midtransConfig();
+        await loadSnap(config.snapJsUrl, config.clientKey);
+        if (!active) return;
+        const snap = (window as SnapWindow).snap;
+        if (snap?.embed) {
+          embeddedToken.current = snapToken;
+          snap.embed(snapToken, { embedId: "snap-embed" });
+        } else if (snap?.pay) {
+          embeddedToken.current = snapToken;
+          snap.pay(snapToken, { embedId: "snap-embed" });
+        } else {
+          throw new Error("Panel pembayaran Midtrans tidak tersedia.");
+        }
+        setSnapError(null);
+      } catch (error) {
+        if (active) {
+          setSnapError(error instanceof Error ? error.message : "Panel pembayaran gagal dimuat.");
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [gatewayOrder, snapToken, channel, gateway?.status]);
+
+  const resetGateway = () => {
+    idempotencyKey.current =
+      globalThis.crypto?.randomUUID?.() ?? `chk-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    // snap.js menolak embed kedua kalau sesi sebelumnya belum ditutup.
+    try {
+      (window as SnapWindow).snap?.hide?.();
+    } catch {
+      /* abaikan: panel mungkin belum pernah dibuka */
+    }
+    const mount = document.getElementById("snap-embed");
+    if (mount) mount.innerHTML = "";
+    embeddedToken.current = null;
+    setGatewayOrder(null);
+    setGateway(null);
+    setChannel(null);
+    setSnapToken(null);
+    setSnapRedirectUrl(null);
+    setSnapError(null);
+    setGatewayError(null);
+    setCopiedVa(false);
+  };
+
+  const payWithMidtrans = async (overrides?: { method?: PaymentMethod; bank?: string }) => {
     const customerId = Number(cart.customer?.id);
     if (!Number.isSafeInteger(customerId) || customerId <= 0) {
       setWarning("Pilih pelanggan terlebih dahulu.");
@@ -462,10 +610,33 @@ export default function CheckoutPage() {
 
       const res = await kasirApi.createMidtransPayment({
         customerId,
-        paymentMethod: cart.method,
+        paymentMethod: overrides?.method ?? cart.method,
+        ...(overrides?.bank ? { bank: overrides.bank } : {}),
         discountAmount: cart.discount,
         idempotencyKey: idempotencyKey.current,
       });
+
+      setSnapRedirectUrl(res.redirectUrl ?? null);
+
+      // QRIS/VA asli dari Core API ditampilkan langsung oleh aplikasi.
+      if (res.channel) {
+        setChannel(res.channel);
+        setGatewayOrder(res.orderId);
+        setIsSaving(false);
+        return;
+      }
+
+      // Akun yang belum diizinkan Core API: panel Snap ditanam di halaman ini.
+      if (res.snapToken) {
+        setSnapToken(res.snapToken);
+        setGatewayOrder(res.orderId);
+        setIsSaving(false);
+        return;
+      }
+
+      if (!res.redirectUrl) {
+        throw new Error("Midtrans tidak mengembalikan cara pembayaran.");
+      }
 
       setGatewayOrder(res.orderId);
       window.location.assign(res.redirectUrl);
@@ -478,6 +649,16 @@ export default function CheckoutPage() {
             : "Gagal membuat tagihan pembayaran.",
       );
       setIsSaving(false);
+    }
+  };
+
+  const copyVaNumber = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedVa(true);
+      window.setTimeout(() => setCopiedVa(false), 2000);
+    } catch {
+      setCopiedVa(false);
     }
   };
 
@@ -519,7 +700,13 @@ export default function CheckoutPage() {
                 ? "Pembayaran berhasil. Transaksi tercatat lunas dan stok sudah dipotong."
                 : status === "gagal"
                   ? "Pembayaran tidak berhasil. Tagihan ditutup dan stok tidak berubah."
-                  : "Menunggu pembayaran. Selesaikan di halaman Midtrans; status diperbarui otomatis."}
+                  : channel?.type === "qris"
+                    ? "Pindai kode QRIS di bawah dengan aplikasi e-wallet atau m-banking. Status diperbarui otomatis."
+                    : channel?.type === "va"
+                      ? "Transfer ke nomor virtual account di bawah. Status diperbarui otomatis."
+                      : snapToken
+                        ? "Selesaikan pembayaran pada panel Midtrans di bawah. Status diperbarui otomatis."
+                        : "Menunggu pembayaran. Selesaikan di halaman Midtrans; status diperbarui otomatis."}
             </span>
           </div>
 
@@ -528,7 +715,69 @@ export default function CheckoutPage() {
               <span>Status Midtrans</span>
               <b>{labelMidtrans[gateway?.midtrans ?? "pending"] ?? gateway?.midtrans}</b>
             </div>
+            {channel?.expiry && status === "pending" ? (
+              <div className="sum-row">
+                <span>Berlaku sampai</span>
+                <b>{formatExpiry(channel.expiry)}</b>
+              </div>
+            ) : null}
           </div>
+
+          {channel?.type === "qris" && status === "pending" ? (
+            <div className="co-channel">
+              {qrImage ? (
+                <img className="co-qr" src={qrImage} alt="Kode QRIS pembayaran" width={280} height={280} />
+              ) : (
+                <div className="co-qr-loading">Menyiapkan kode QRIS...</div>
+              )}
+              <div className="co-channel-note">Nominal {formatIDR(grandTotal)}</div>
+            </div>
+          ) : null}
+
+          {channel?.type === "va" && status === "pending" ? (
+            <div className="co-channel">
+              <div className="co-va-bank">Virtual Account {channel.bank}</div>
+              <div className="co-va-number">
+                <b>{channel.vaNumber}</b>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => copyVaNumber(channel.vaNumber)}
+                >
+                  {copiedVa ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedVa ? "Tersalin" : "Salin"}
+                </button>
+              </div>
+              <div className="co-channel-note">
+                Nominal {formatIDR(grandTotal)} · transfer tepat sampai digit terakhir.
+              </div>
+            </div>
+          ) : null}
+
+          {snapToken && !channel && status === "pending" ? (
+            <div className="co-snap">
+              <div id="snap-embed" className="co-snap-embed" />
+              {snapError ? (
+                <div className="notice">
+                  <TriangleAlert size={16} />
+                  {snapError}
+                </div>
+              ) : null}
+              {snapRedirectUrl ? (
+                <a className="link-action" href={snapRedirectUrl} target="_blank" rel="noreferrer">
+                  Buka halaman pembayaran di tab baru
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!snapToken && !channel && snapRedirectUrl && status === "pending" ? (
+            <div className="co-snap">
+              <a className="link-action" href={snapRedirectUrl} target="_blank" rel="noreferrer">
+                Buka halaman pembayaran Midtrans
+              </a>
+            </div>
+          ) : null}
 
           {gatewayError ? (
             <div className="notice">
@@ -538,7 +787,7 @@ export default function CheckoutPage() {
           ) : null}
 
           <div className="co-flow-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => setGatewayOrder(null)}>
+            <button type="button" className="btn btn-ghost" onClick={resetGateway}>
               <ArrowLeft size={16} />
               Kembali
             </button>
@@ -550,7 +799,7 @@ export default function CheckoutPage() {
                   navigate(`/transaksi-berhasil?id=${gateway.transactionId}`);
                   return;
                 }
-                setGatewayOrder(null);
+                resetGateway();
               }}
             >
               {status === "lunas" ? "Lihat Struk" : status === "gagal" ? "Transaksi Baru" : "Tutup"}
@@ -921,7 +1170,10 @@ export default function CheckoutPage() {
                 onClick={() => {
                   cart.setMethod(m.id);
                   setWarning(null);
+                  // QRIS langsung menampilkan kode QR; transfer bank menunggu pilihan bank.
+                  if (m.id === "QRIS" && !cart.poId) void payWithMidtrans({ method: "QRIS" });
                 }}
+                disabled={isSaving}
               >
                 <span className="po-ico">
                   <Icon size={18} />
@@ -935,6 +1187,28 @@ export default function CheckoutPage() {
             );
           })}
         </div>
+
+        {cart.method === "Transfer Bank" && !cart.poId ? (
+          <div className="bank-pick">
+            <div className="mini-label" style={{ letterSpacing: 1.2 }}>
+              PILIH BANK TUJUAN
+            </div>
+            <div className="bank-chips">
+              {BANKS.map((bank) => (
+                <button
+                  key={bank.id}
+                  type="button"
+                  className="bank-chip"
+                  disabled={isSaving}
+                  onClick={() => payWithMidtrans({ method: "Transfer Bank", bank: bank.id })}
+                >
+                  {bank.label}
+                </button>
+              ))}
+            </div>
+            <div className="section-desc">Nomor virtual account muncul setelah bank dipilih.</div>
+          </div>
+        ) : null}
 
         {cart.method === "Tunai" ? (
           <div className="cash-box">
@@ -1002,11 +1276,20 @@ export default function CheckoutPage() {
           </div>
         ) : null}
 
-        {cart.method !== "Tunai" && !cart.poId ? (
+        {(cart.method === "Kartu Debit/Kredit" || cart.method === "E-Wallet") && !cart.poId ? (
           <div className="notice" style={{ alignItems: "center", gap: 10 }}>
             <QrCode size={16} />
-            <span style={{ flex: 1 }}>Pembayaran non-tunai bisa diverifikasi otomatis lewat Midtrans.</span>
-            <button type="button" className="btn btn-primary btn-sm" onClick={payWithMidtrans} disabled={isSaving}>
+            <span style={{ flex: 1 }}>
+              {cart.method === "E-Wallet"
+                ? "E-Wallet dibayar lewat halaman Midtrans (GoPay, ShopeePay, OVO, DANA)."
+                : "Kartu debit/kredit diverifikasi lewat halaman Midtrans (3DS)."}
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => payWithMidtrans()}
+              disabled={isSaving}
+            >
               Bayar via Midtrans
             </button>
           </div>
@@ -1017,10 +1300,22 @@ export default function CheckoutPage() {
             <ArrowLeft size={16} />
             Periksa Kembali
           </button>
-          <button type="button" className="btn btn-primary" onClick={finish} disabled={isSaving}>
-            {isSaving ? "Menyimpan transaksi..." : "Konfirmasi Transaksi"}
-            <ArrowRight size={16} />
-          </button>
+          {cart.method === "Tunai" || cart.poId ? (
+            <button type="button" className="btn btn-primary" onClick={finish} disabled={isSaving}>
+              {isSaving ? "Menyimpan transaksi..." : "Konfirmasi Transaksi"}
+              <ArrowRight size={16} />
+            </button>
+          ) : cart.method === "QRIS" ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => payWithMidtrans({ method: "QRIS" })}
+              disabled={isSaving}
+            >
+              {isSaving ? "Membuat tagihan..." : "Tampilkan QRIS"}
+              <ArrowRight size={16} />
+            </button>
+          ) : null}
         </div>
       </section>
     </div>

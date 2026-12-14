@@ -3,6 +3,7 @@
 namespace App\Controllers\Api;
 
 use App\Controllers\BaseController;
+use App\Libraries\MidtransException;
 use App\Libraries\MidtransService;
 use App\Models\BarangModel;
 use App\Models\DetailTransaksiModel;
@@ -23,6 +24,14 @@ class KasirApi extends BaseController
         'Kartu Debit/Kredit',
         'QRIS',
         'E-Wallet',
+    ];
+
+    /** Bank yang bisa menampilkan nomor VA langsung di aplikasi (Core API). */
+    private const BANK_TRANSFERS = [
+        'bca'     => 'BCA',
+        'bni'     => 'BNI',
+        'bri'     => 'BRI',
+        'permata' => 'Permata',
     ];
 
     private function success(mixed $data, int $status = 200): ResponseInterface
@@ -707,7 +716,7 @@ class KasirApi extends BaseController
 
         $db       = db_connect();
         $existing = $db->table('transaksi')
-            ->select('id_transaksi, midtrans_order_id, midtrans_redirect, total, status')
+            ->select('id_transaksi, midtrans_order_id, midtrans_redirect, midtrans_token, total, status')
             ->where('idempotency_key', $idem)
             ->get()
             ->getRowArray();
@@ -717,9 +726,13 @@ class KasirApi extends BaseController
                 return $this->failure(409, 'Kunci transaksi sudah dipakai pembayaran lain.');
             }
 
+            $channel = $this->channelFromRedirect((string) $existing['midtrans_redirect']);
+
             return $this->success([
                 'orderId'     => (string) $existing['midtrans_order_id'],
-                'redirectUrl' => (string) $existing['midtrans_redirect'],
+                'redirectUrl' => $channel === null ? (string) $existing['midtrans_redirect'] : null,
+                'snapToken'   => $channel === null ? (string) ($existing['midtrans_token'] ?? '') : null,
+                'channel'     => $channel,
                 'total'       => (float) $existing['total'],
                 'status'      => (string) $existing['status'],
                 'replayed'    => true,
@@ -734,6 +747,12 @@ class KasirApi extends BaseController
         $method = $this->stringField($data, 'paymentMethod', 'QRIS');
         if ($method === null || ! in_array($method, self::PAYMENT_METHODS, true) || $method === 'Tunai') {
             return $this->failure(422, 'Metode pembayaran gateway tidak valid.');
+        }
+
+        $coreChannel = $method === 'QRIS' || $method === 'Transfer Bank';
+        $bank        = strtolower(trim((string) ($data['bank'] ?? '')));
+        if ($method === 'Transfer Bank' && ! isset(self::BANK_TRANSFERS[$bank])) {
+            return $this->failure(422, 'Pilih bank tujuan transfer terlebih dahulu.');
         }
 
         $discount = filter_var($data['discountAmount'] ?? 0, FILTER_VALIDATE_INT);
@@ -841,13 +860,52 @@ class KasirApi extends BaseController
             ],
             'item_details'     => $items,
             'customer_details' => $customerDetails,
-            'callbacks'        => [
-                'finish' => base_url('app/checkout'),
-            ],
         ];
 
+        if ($method === 'QRIS') {
+            $payload['payment_type'] = 'qris';
+            $payload['qris']         = ['acquirer' => 'gopay'];
+        } elseif ($method === 'Transfer Bank') {
+            $payload['payment_type']  = 'bank_transfer';
+            $payload['bank_transfer'] = ['bank' => $bank];
+        } else {
+            // Kartu dan e-wallet tetap lewat halaman Snap (butuh 3DS / aplikasi pihak ketiga).
+            $payload['callbacks'] = ['finish' => base_url('app/checkout')];
+        }
+
+        $snapToken = null;
+
         try {
-            $snap = $gateway->createSnapTransaction($payload);
+            if ($coreChannel) {
+                try {
+                    $charge  = $gateway->charge($payload);
+                    $channel = $this->channelFromCharge($charge, $method, $bank);
+                    $token   = (string) ($charge['transaction_id'] ?? '');
+                    $store   = json_encode($channel, JSON_UNESCAPED_SLASHES);
+                } catch (MidtransException $denied) {
+                    // Akun Sandbox yang belum diizinkan Core API tetap bisa dibayar
+                    // lewat panel Snap tertanam; kanal dibatasi ke metode pilihan kasir.
+                    if ($denied->statusCode !== 403) {
+                        throw $denied;
+                    }
+
+                    unset($payload['payment_type'], $payload['qris'], $payload['bank_transfer']);
+                    $payload['enabled_payments'] = $method === 'QRIS' ? ['other_qris'] : [$bank . '_va'];
+                    $payload['callbacks']        = ['finish' => base_url('app/checkout')];
+
+                    $snap      = $gateway->createSnapTransaction($payload);
+                    $channel   = null;
+                    $token     = $snap['token'];
+                    $snapToken = $snap['token'];
+                    $store     = $snap['redirect_url'];
+                }
+            } else {
+                $snap      = $gateway->createSnapTransaction($payload);
+                $channel   = null;
+                $token     = $snap['token'];
+                $snapToken = $snap['token'];
+                $store     = $snap['redirect_url'];
+            }
         } catch (Throwable $error) {
             $db->table('detail_transaksi')->where('transaksi_id', $transactionId)->delete();
             $db->table('transaksi')->where('id_transaksi', $transactionId)->delete();
@@ -857,16 +915,101 @@ class KasirApi extends BaseController
         }
 
         $db->table('transaksi')->where('id_transaksi', $transactionId)->update([
-            'midtrans_token'    => $snap['token'],
-            'midtrans_redirect' => $snap['redirect_url'],
+            'midtrans_token'    => $token,
+            'midtrans_redirect' => $store,
         ]);
 
         return $this->success([
             'orderId'     => $orderId,
-            'redirectUrl' => $snap['redirect_url'],
+            'redirectUrl' => $channel !== null ? null : $store,
+            'snapToken'   => $snapToken,
+            'channel'     => $channel,
             'total'       => (float) $total,
             'status'      => 'pending',
         ], 201);
+    }
+
+    /**
+     * Kunci publik Snap untuk menampilkan panel pembayaran di dalam aplikasi.
+     *
+     * Client Key aman dikirim ke browser; Server Key tidak pernah ikut.
+     */
+    public function midtransConfig(): ResponseInterface
+    {
+        $gateway = new MidtransService();
+
+        return $this->success([
+            'configured' => $gateway->isConfigured(),
+            'clientKey'  => $gateway->clientKey(),
+            'snapJsUrl'  => $gateway->snapJsUrl(),
+        ]);
+    }
+
+    /**
+     * Ambil kode bayar dari respons Core API agar bisa ditampilkan di kasir.
+     *
+     * @param array<string, mixed> $charge
+     *
+     * @return array<string, string>
+     */
+    private function channelFromCharge(array $charge, string $method, string $bank): array
+    {
+        $expiry = (string) ($charge['expiry_time'] ?? '');
+
+        if ($method === 'QRIS') {
+            $qr = (string) ($charge['qr_string'] ?? '');
+            if ($qr === '') {
+                throw new \RuntimeException('Midtrans tidak mengembalikan kode QRIS.');
+            }
+
+            $qrUrl = '';
+            foreach ((array) ($charge['actions'] ?? []) as $action) {
+                if (($action['name'] ?? '') === 'qr-code' && ($action['url'] ?? '') !== '') {
+                    $qrUrl = (string) $action['url'];
+                    break;
+                }
+            }
+
+            return ['type' => 'qris', 'qrString' => $qr, 'qrUrl' => $qrUrl, 'expiry' => $expiry];
+        }
+
+        $number   = '';
+        $bankCode = $bank;
+        $va       = $charge['va_numbers'][0] ?? null;
+        if (is_array($va)) {
+            $number   = (string) ($va['va_number'] ?? '');
+            $bankCode = (string) ($va['bank'] ?? $bank);
+        } elseif (isset($charge['permata_va_number'])) {
+            $number   = (string) $charge['permata_va_number'];
+            $bankCode = 'permata';
+        }
+
+        if ($number === '') {
+            throw new \RuntimeException('Midtrans tidak mengembalikan nomor virtual account.');
+        }
+
+        return [
+            'type'     => 'va',
+            'bank'     => strtoupper($bankCode),
+            'vaNumber' => $number,
+            'expiry'   => $expiry,
+        ];
+    }
+
+    /**
+     * Data kanal (QRIS/VA) yang disimpan sebagai JSON di kolom midtrans_redirect.
+     *
+     * @return array<string, string>|null
+     */
+    private function channelFromRedirect(?string $payload): ?array
+    {
+        if (! is_string($payload) || $payload === '' || $payload[0] !== '{') {
+            return null;
+        }
+
+        $decoded = json_decode($payload, true);
+
+        return is_array($decoded) && in_array($decoded['type'] ?? '', ['qris', 'va'], true) ? $decoded : null;
     }
 
     /**
@@ -881,7 +1024,7 @@ class KasirApi extends BaseController
 
         $db  = db_connect();
         $row = $db->table('transaksi')
-            ->select('id_transaksi, status, midtrans_status, total')
+            ->select('id_transaksi, status, midtrans_status, midtrans_redirect, total')
             ->where('midtrans_order_id', $orderId)
             ->get()
             ->getRowArray();
@@ -891,12 +1034,17 @@ class KasirApi extends BaseController
         }
 
         $transactionId = (int) $row['id_transaksi'];
+        $channel       = $this->channelFromRedirect($row['midtrans_redirect'] ?? null);
+        $stored        = (string) ($row['midtrans_redirect'] ?? '');
+        // Tagihan Snap menyimpan URL halaman bayar; dipakai kalau panel tertanam ditutup.
+        $redirectUrl   = $channel === null && $stored !== '' ? $stored : null;
 
         if ($row['status'] === 'selesai') {
             return $this->success([
                 'orderId'     => $orderId,
                 'status'      => 'lunas',
                 'midtrans'    => (string) ($row['midtrans_status'] ?? 'settlement'),
+                'channel'     => $channel,
                 'transaction' => (new TransaksiModel())->riwayatSatuCabang($this->branchId(), $transactionId),
             ]);
         }
@@ -906,6 +1054,7 @@ class KasirApi extends BaseController
                 'orderId'  => $orderId,
                 'status'   => 'gagal',
                 'midtrans' => (string) ($row['midtrans_status'] ?? 'expire'),
+                'channel'  => $channel,
             ]);
         }
 
@@ -915,9 +1064,11 @@ class KasirApi extends BaseController
             // Midtrans baru membuat transaksi setelah pembeli memilih metode bayar.
             if (stripos($error->getMessage(), "doesn't exist") !== false) {
                 return $this->success([
-                    'orderId'  => $orderId,
-                    'status'   => 'pending',
-                    'midtrans' => 'not_created',
+                    'orderId'     => $orderId,
+                    'status'      => 'pending',
+                    'midtrans'    => 'not_created',
+                    'channel'     => $channel,
+                    'redirectUrl' => $redirectUrl,
                 ]);
             }
 
@@ -940,6 +1091,7 @@ class KasirApi extends BaseController
                 'orderId'     => $orderId,
                 'status'      => 'lunas',
                 'midtrans'    => $transactionStatus,
+                'channel'     => $channel,
                 'transaction' => (new TransaksiModel())->riwayatSatuCabang($this->branchId(), $transactionId),
             ]);
         }
@@ -954,6 +1106,7 @@ class KasirApi extends BaseController
                 'orderId'  => $orderId,
                 'status'   => 'gagal',
                 'midtrans' => $transactionStatus,
+                'channel'  => $channel,
             ]);
         }
 
@@ -962,9 +1115,11 @@ class KasirApi extends BaseController
         ]);
 
         return $this->success([
-            'orderId'  => $orderId,
-            'status'   => 'pending',
-            'midtrans' => $transactionStatus !== '' ? $transactionStatus : 'pending',
+            'orderId'     => $orderId,
+            'status'      => 'pending',
+            'midtrans'    => $transactionStatus !== '' ? $transactionStatus : 'pending',
+            'channel'     => $channel,
+            'redirectUrl' => $redirectUrl,
         ]);
     }
 
