@@ -109,9 +109,12 @@ export function exportCsv(
   totalRow?: Array<string | number>,
   fileName?: string,
 ) {
+  // Excel dengan pengaturan regional Indonesia memakai ";" sebagai pemisah
+  // kolom; kalau dipakai koma, seluruh baris masuk ke satu sel.
+  const delimiter = ";";
   const cell = (value: string | number | undefined) => {
     const text = String(value ?? "");
-    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    return /[;"\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
   const rows: Array<Array<string | number>> = [
     [title],
@@ -121,7 +124,7 @@ export function exportCsv(
     ...body,
   ];
   if (totalRow) rows.push(totalRow);
-  const csv = "\uFEFF" + rows.map((row) => row.map(cell).join(",")).join("\r\n");
+  const csv = "\uFEFF" + rows.map((row) => row.map(cell).join(delimiter)).join("\r\n");
   const name = fileName ?? `${title.replace(/[^A-Za-z0-9]+/g, "-")}-${stamp()}.csv`;
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);

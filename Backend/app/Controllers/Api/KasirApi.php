@@ -911,6 +911,11 @@ class KasirApi extends BaseController
             $db->table('transaksi')->where('id_transaksi', $transactionId)->delete();
             log_message('error', 'Midtrans menolak transaksi: {message}', ['message' => $error->getMessage()]);
 
+            // Kanal belum aktif (402): beri pesan jelas, bukan error gateway umum.
+            if ($error instanceof MidtransException && $error->statusCode === 402) {
+                return $this->failure(422, $error->getMessage());
+            }
+
             return $this->failure(502, 'Gagal membuat tagihan ke Midtrans: ' . $error->getMessage());
         }
 

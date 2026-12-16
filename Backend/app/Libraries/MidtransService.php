@@ -124,19 +124,29 @@ class MidtransService
             throw new RuntimeException('Respons Midtrans tidak dapat dibaca.');
         }
 
-        if ($statusCode >= 400) {
+        // Midtrans bisa membalas HTTP 200 dengan status_code error di body.
+        $apiCode   = (int) ($decoded['status_code'] ?? 0);
+        $errorCode = $statusCode >= 400 ? $statusCode : $apiCode;
+
+        if ($errorCode >= 400) {
             $message = $decoded['status_message']
                 ?? $decoded['error_messages'][0]
                 ?? $decoded['error']
                 ?? 'Permintaan ditolak Midtrans.';
 
             // 403 dari Core API berarti akun belum diizinkan charge, bukan salah payload.
-            if ($statusCode === 403) {
+            if ($errorCode === 403) {
                 $message = 'Akun Midtrans menolak pembuatan kode bayar (Access denied). '
                     . 'Aktifkan Core API / kanal pembayaran di dashboard Midtrans Sandbox.';
             }
 
-            throw new MidtransException((string) $message, $statusCode);
+            // 402: kanal bayar belum diaktifkan di akun merchant.
+            if ($errorCode === 402) {
+                $message = 'Metode pembayaran ini belum aktif di akun Midtrans. '
+                    . 'Aktifkan kanalnya di dashboard Midtrans, atau pilih metode lain.';
+            }
+
+            throw new MidtransException((string) $message, $errorCode);
         }
 
         return $decoded;

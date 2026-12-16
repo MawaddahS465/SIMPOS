@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CreditCard,
   Download,
+  FileSpreadsheet,
   Printer,
   QrCode,
   Wallet,
@@ -15,7 +16,7 @@ import { type PaymentMethod, type ResepRecord, type Transaction, type TrxStatus 
 import { BRANCH_ID } from "../store/sharedStore";
 import { useAuth } from "../store/auth";
 import { useSharedStore } from "../store/sharedStore";
-import { exportCsv, inPeriod, periodRange, stamp } from "../store/reports";
+import { exportXlsx, inPeriod, periodRange, stamp } from "../store/reports";
 import { kasirApi, type ApiTransaction, type ApiTransactionItem } from "../lib/api";
 import { Avatar, Chip, PageHeader, SearchBox, StatCard, StatusPill, formatIDR } from "../components/ui";
 import MRLogo from "../components/MRLogo";
@@ -60,7 +61,7 @@ function resolveRiwayatRange(period: RiwayatPeriod, customFrom: string, customTo
   return periodRange(period, customFrom, customTo);
 }
 
-const FILTERS: Array<"Semua" | TrxStatus> = ["Semua", "Selesai", "Dibatalkan"];
+const FILTERS: Array<"Semua" | TrxStatus> = ["Semua", "Selesai", "Pending", "Dibatalkan"];
 const METHOD_FILTERS: Array<"Semua" | PaymentMethod> = [
   "Semua",
   "Tunai",
@@ -98,7 +99,9 @@ function toTransaction(row: ApiTransaction): Transaction {
     change: Math.max(0, Number(row.jumlah_bayar ?? row.total) - Number(row.total)),
     status: row.status === "dibatalkan" ? "Dibatalkan" : row.status === "pending" ? "Pending" : "Selesai",
     branchId: BRANCH_ID,
-    method: (row.metode_pembayaran ?? "Tunai") as PaymentMethod,
+    method:
+      row.metode_pembayaran ??
+      (row.status === "pending" ? "Belum dibayar" : row.status === "dibatalkan" ? "Tidak dibayar" : "Tunai"),
   };
 }
 
@@ -375,35 +378,32 @@ export default function RiwayatPage() {
       return;
     }
     const branchName = session?.branch ?? "Cabang";
-    exportCsv(
-      `Laporan Riwayat Transaksi & Pembayaran - ${branchName}`,
-      [
-        ["Periode", range.label],
-        ["Status", filter],
-        ["Metode Pembayaran", methodFilter],
-        ["Jumlah baris", String(rows.length)],
-      ],
-      [
-        "No. Transaksi",
-        "Tanggal",
-        "Jam",
-        "Pelanggan",
-        "Jenis",
-        "Metode Pembayaran",
-        "Total (Rp)",
-        "Dibayar (Rp)",
-        "Kembalian (Rp)",
-        "Status",
-      ],
-      rows.map((t) => {
-        const method = t.method ?? "Tunai";
-        const paid = method === "Tunai" ? (t.paid ?? t.total) : t.total;
-        const change = method === "Tunai" ? (t.change ?? Math.max(0, paid - t.total)) : 0;
-        return [t.no, t.date, t.time, t.customer, t.type, method, t.total, paid, change, t.status];
-      }),
-      ["TOTAL", "", "", "", "", "", rows.reduce((s, t) => s + t.total, 0), "", "", ""],
-      `Riwayat-Pembayaran-${branchName.replace(/[^A-Za-z0-9]+/g, "-")}-${stamp()}.csv`,
-    );
+    // Tata letak disamakan dengan laporan Transaksi milik pemilik agar konsisten.
+    const sukses = rows.filter((t) => t.status === "Selesai");
+    const title = `Laporan Transaksi - ${branchName}`;
+    const meta: Array<[string, string]> = [
+      ["Cabang", branchName],
+      ["Periode", range.label],
+      ["Status", filter],
+      ["Metode Pembayaran", methodFilter],
+      ["Jumlah baris", String(rows.length)],
+      ["Diekspor", new Date().toLocaleString("id-ID")],
+    ];
+    const head = ["No. Transaksi", "Tanggal", "Cabang", "Pelanggan", "Metode", "Status", "Total (Rp)"];
+    const body = rows.map((t) => [
+      t.no,
+      `${t.date}${t.time ? ` · ${t.time}` : ""}`,
+      branchName,
+      t.customer,
+      t.method ?? "—",
+      t.status,
+      t.total,
+    ]);
+    const totalRow = ["", "", "", "", "", `${sukses.length} sukses`, sukses.reduce((s, t) => s + t.total, 0)];
+    const fileBase = `Laporan-Transaksi-${branchName.replace(/[^A-Za-z0-9]+/g, "-")}-${stamp()}`;
+
+    // XLSX: satu nilai per sel di Excel, tidak tergantung pengaturan pemisah.
+    exportXlsx(title, meta, head, body, totalRow, `${fileBase}.xlsx`);
     setNotice(true);
   };
 
@@ -431,8 +431,8 @@ export default function RiwayatPage() {
               </select>
             </label>
             <button className="btn btn-primary" onClick={doExport}>
-              <Download size={16} />
-              Ekspor CSV
+              <FileSpreadsheet size={16} />
+              Ekspor XLSX
             </button>
           </>
         }
@@ -517,7 +517,7 @@ export default function RiwayatPage() {
           <Download size={16} />
           {rows.length === 0
             ? "Tidak ada baris untuk diekspor pada filter ini."
-            : `Ekspor CSV berhasil diunduh (${rows.length} transaksi & pembayaran sesuai filter).`}
+            : `Ekspor berhasil diunduh (${rows.length} transaksi sesuai filter).`}
         </div>
       ) : null}
 
