@@ -17,13 +17,17 @@ class Midtrans extends BaseConfig
 
     public string $serverKey = '';
 
+    /** Batas waktu pembayaran (menit) yang diminta ke Midtrans. */
+    public int $expiryMinutes = 10;
+
     public function __construct()
     {
         parent::__construct();
 
-        $this->isProduction = filter_var(env('midtrans.isProduction', false), FILTER_VALIDATE_BOOLEAN);
-        $this->clientKey    = trim((string) env('midtrans.clientKey', ''));
-        $this->serverKey    = trim((string) env('midtrans.serverKey', ''));
+        $this->isProduction  = filter_var(env('midtrans.isProduction', false), FILTER_VALIDATE_BOOLEAN);
+        $this->clientKey     = trim((string) env('midtrans.clientKey', ''));
+        $this->serverKey     = trim((string) env('midtrans.serverKey', ''));
+        $this->expiryMinutes = max(1, (int) env('midtrans.expiryMinutes', 10));
     }
 
     public function isConfigured(): bool

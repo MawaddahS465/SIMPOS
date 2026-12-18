@@ -860,6 +860,11 @@ class KasirApi extends BaseController
             ],
             'item_details'     => $items,
             'customer_details' => $customerDetails,
+            // Masa berlaku tagihan (menit). Parameter `expiry` dipakai QRIS/Snap.
+            'expiry'           => [
+                'unit'     => 'minutes',
+                'duration' => $gateway->expiryMinutes(),
+            ],
         ];
 
         if ($method === 'QRIS') {
@@ -871,6 +876,14 @@ class KasirApi extends BaseController
         } else {
             // Kartu dan e-wallet tetap lewat halaman Snap (butuh 3DS / aplikasi pihak ketiga).
             $payload['callbacks'] = ['finish' => base_url('app/checkout')];
+        }
+
+        if ($coreChannel) {
+            // Virtual account/QRIS di Core API memakai nama parameter `custom_expiry`.
+            $payload['custom_expiry'] = [
+                'expiry_duration' => $gateway->expiryMinutes(),
+                'unit'            => 'minute',
+            ];
         }
 
         $snapToken = null;
@@ -889,7 +902,7 @@ class KasirApi extends BaseController
                         throw $denied;
                     }
 
-                    unset($payload['payment_type'], $payload['qris'], $payload['bank_transfer']);
+                    unset($payload['payment_type'], $payload['qris'], $payload['bank_transfer'], $payload['custom_expiry']);
                     $payload['enabled_payments'] = $method === 'QRIS' ? ['other_qris'] : [$bank . '_va'];
                     $payload['callbacks']        = ['finish' => base_url('app/checkout')];
 

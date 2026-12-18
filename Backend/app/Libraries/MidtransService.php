@@ -41,6 +41,14 @@ class MidtransService
     }
 
     /**
+     * Batas waktu pembayaran (menit) yang diminta ke Midtrans.
+     */
+    public function expiryMinutes(): int
+    {
+        return $this->config->expiryMinutes;
+    }
+
+    /**
      * @param array<string, mixed> $payload
      *
      * @return array{token: string, redirect_url: string}
