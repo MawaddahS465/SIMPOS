@@ -783,8 +783,10 @@ table.tt.owner-table.owner-table-pengajuan {
   gap: 14px;
   position: sticky;
   top: 16px;
-  /* Panel ikut tinggi layar: daftar produk yang di-scroll, tombol checkout tetap terlihat. */
-  max-height: calc(100vh - 32px);
+  /* Panel ikut tinggi area tampil (viewport dikurangi header & padding
+     aplikasi), bukan 100vh penuh, supaya tombol checkout tidak terdorong
+     keluar layar. Daftar produknya yang di-scroll. */
+  max-height: calc(100vh - 140px);
 }
 
 .cart-head {
