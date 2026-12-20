@@ -782,7 +782,9 @@ table.tt.owner-table.owner-table-pengajuan {
   flex-direction: column;
   gap: 14px;
   position: sticky;
-  top: 0;
+  top: 16px;
+  /* Panel ikut tinggi layar: daftar produk yang di-scroll, tombol checkout tetap terlihat. */
+  max-height: calc(100vh - 32px);
 }
 
 .cart-head {
@@ -2013,6 +2015,31 @@ table.tt.owner-table.owner-table-pengajuan {
   }
 }
 
+/* Laptop sedang: katalog tetap dua kolom supaya keranjang menempel dan
+   tombol checkout mudah dijangkau tanpa men-scroll semua produk. */
+@media (min-width: 1025px) and (max-width: 1180px) {
+  .catalog-grid {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+  .cart-panel {
+    position: sticky;
+    top: 16px;
+  }
+}
+
+/* Layar kecil: keranjang dipindah ke atas dan menempel, supaya tombol
+   checkout selalu terjangkau tanpa men-scroll seluruh daftar produk. */
+@media (max-width: 1024px) {
+  .cart-panel {
+    position: sticky;
+    top: 12px;
+    bottom: auto;
+    order: -1;
+    max-height: 46vh;
+    z-index: 20;
+  }
+}
+
 @media (max-width: 900px) {
   .stat-row,
   .stat-row--4 {
@@ -2782,9 +2809,17 @@ table.tt.owner-table.owner-table-pengajuan {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 360px;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+/* Ringkasan dan tombol checkout selalu terlihat di bawah panel. */
+.cart-summary-box,
+.cart-checkout-btn {
+  flex: none;
 }
 
 .cart-item-card {

@@ -503,6 +503,14 @@
     height: auto;
     min-height: 100vh;
   }
+  /* Di lebar ini dokumen yang men-scroll, bukan panel isi; overflow
+     pada induk akan mematikan position: sticky (mis. keranjang kasir). */
+  .mainpanel {
+    overflow: visible;
+  }
+  .main-content {
+    overflow: visible;
+  }
   .search-field {
     width: min(420px, 50%);
     margin-left: 0;
