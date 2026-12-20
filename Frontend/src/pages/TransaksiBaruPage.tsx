@@ -87,7 +87,7 @@ export default function TransaksiBaruPage() {
       if (sort === "murah") return a.price - b.price;
       if (sort === "mahal") return b.price - a.price;
       // Default: kelompokkan kategori, lalu A–Z di dalam kategori.
-      const urutanKategori: Record<Category, number> = { Frame: 0, Lensa: 1, Aksesoris: 2 };
+      const urutanKategori: Record<Category, number> = { Frame: 0, Lensa: 1 };
       const selisih = urutanKategori[a.category] - urutanKategori[b.category];
       if (selisih !== 0) return selisih;
       return a.name.localeCompare(b.name, "id");

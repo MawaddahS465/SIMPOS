@@ -122,14 +122,13 @@ function CheckoutSteps({ current }: { current: 2 | 3 | 4 | 5 }) {
 }
 
 function ProductIcon({ category }: { category: string }) {
-  if (category === "Aksesoris") return <Package size={20} strokeWidth={1.7} />;
   if (category === "Lensa") return <Eye size={20} strokeWidth={1.7} />;
   return <Glasses size={20} strokeWidth={1.7} />;
 }
 
 // Panel "Produk Dipilih" memakai urutan yang sama dengan katalog kasir.
 function urutkanProdukDipilih<T extends { category: string; name: string }>(items: T[]): T[] {
-  const urutanKategori: Record<string, number> = { Frame: 0, Lensa: 1, Aksesoris: 2 };
+  const urutanKategori: Record<string, number> = { Frame: 0, Lensa: 1 };
   return [...items].sort((a, b) => {
     const selisih = (urutanKategori[a.category] ?? 9) - (urutanKategori[b.category] ?? 9);
     return selisih !== 0 ? selisih : a.name.localeCompare(b.name, "id");

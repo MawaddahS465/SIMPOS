@@ -24,7 +24,7 @@ type Props = {
 };
 
 type Line = { productId: string; qty: number };
-type ProductType = "Frame" | "Lensa" | "Aksesoris";
+type ProductType = "Frame" | "Lensa";
 type PoCustomer = { id: string; code: string; name: string; initials: string; phone: string };
 type PoProduct = { id: string; code: string; name: string; brand: string; type: ProductType; price: number; status: "Aktif"; stock: number };
 type PoRecipe = { id: string; date: string; od: { sph: string }; os: { sph: string }; pd: string };
@@ -45,7 +45,7 @@ function mapProduct(row: ApiProduct): PoProduct {
     code: row.kode_barang,
     name: row.nama_barang,
     brand: row.merek ?? "-",
-    type: row.jenis === "Frame" || row.jenis === "Lensa" ? row.jenis : "Aksesoris",
+    type: row.jenis === "Frame" ? "Frame" : "Lensa",
     price: Number(row.harga_jual),
     status: "Aktif",
     stock: Number(row.stok),

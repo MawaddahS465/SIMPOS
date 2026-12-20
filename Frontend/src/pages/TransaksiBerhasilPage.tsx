@@ -12,7 +12,6 @@ import "../styles/pages.css";
 import "../styles/admin.css";
 
 function ProductIcon({ category }: { category: string }) {
-  if (category === "Aksesoris") return <Package size={20} strokeWidth={1.7} />;
   if (category === "Lensa") return <Eye size={20} strokeWidth={1.7} />;
   return <Glasses size={20} strokeWidth={1.7} />;
 }

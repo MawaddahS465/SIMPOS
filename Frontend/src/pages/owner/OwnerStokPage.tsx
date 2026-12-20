@@ -120,7 +120,6 @@ export default function OwnerStokPage() {
             <option value="Semua">Semua Jenis</option>
             <option value="Frame">Frame</option>
             <option value="Lensa">Lensa</option>
-            <option value="Aksesoris">Aksesoris</option>
           </select>
         </div>
       </div>

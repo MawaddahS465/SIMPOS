@@ -70,7 +70,7 @@ export const BRANCHES: Branch[] = [
   },
 ];
 
-export type ProductType = "Frame" | "Lensa" | "Aksesoris";
+export type ProductType = "Frame" | "Lensa";
 
 export type AdminProduct = {
   id: string;
@@ -236,8 +236,6 @@ const SEED_CATEGORY: Record<string, string> = {
   "P-007": "Single Vision",
   "P-008": "Blue Control",
   "P-009": "Progressive",
-  "P-010": "Aksesoris",
-  "P-011": "Aksesoris",
 };
 
 const now = () =>
@@ -990,7 +988,7 @@ export function SharedProvider({ children }: { children: ReactNode }) {
     const lowStock = state.stock
       .filter((s) => {
         const p = productOf(s.productId);
-        return p && p.status === "Aktif" && p.type !== "Aksesoris" && s.saldo <= s.minimum;
+        return p && p.status === "Aktif" && s.saldo <= s.minimum;
       })
       .map((s) => ({ product: productOf(s.productId)!, saldo: s.saldo, minimum: s.minimum }));
 
@@ -1108,14 +1106,14 @@ export function SharedProvider({ children }: { children: ReactNode }) {
             };
           }
           const n = prev.products.filter((p) => p.type === input.type).length + 1;
-          const pre = input.type === "Frame" ? "FR" : input.type === "Lensa" ? "LS" : "AK";
+          const pre = input.type === "Frame" ? "FR" : "LS";
           const code = `${pre}-${String(n).padStart(3, "0")}`;
-          const id = `P-${input.type === "Frame" ? "F" : input.type === "Lensa" ? "L" : "A"}${Date.now().toString().slice(-4)}`;
+          const id = `P-${input.type === "Frame" ? "F" : "L"}${Date.now().toString().slice(-4)}`;
           const np: AdminProduct = { ...input, id, code, branchId: BRANCH_ID, updatedAt: now().split(",")[0] };
           return {
             ...prev,
             products: [...prev.products, np],
-            stock: input.type === "Aksesoris" ? prev.stock : [...prev.stock, { productId: id, branchId: BRANCH_ID, saldo: 0, minimum: state.settings.defaultMinimum }],
+            stock: [...prev.stock, { productId: id, branchId: BRANCH_ID, saldo: 0, minimum: state.settings.defaultMinimum }],
             audit: audit(prev, `Tambah produk ${code}`, `PRODUK/${code}`),
           };
         });
@@ -1314,7 +1312,7 @@ export function SharedProvider({ children }: { children: ReactNode }) {
         if (!dest) return { ok: false, msg: "Cabang tujuan tidak valid." };
         if (dest.status !== "Aktif") return { ok: false, msg: "Cabang tujuan sedang nonaktif." };
         const prod = state.products.find((p) => p.id === productId && p.status === "Aktif");
-        if (!prod || prod.type === "Aksesoris") return { ok: false, msg: "Produk tidak valid / nonaktif." };
+        if (!prod) return { ok: false, msg: "Produk tidak valid / nonaktif." };
         const central = state.centralStock.find((s) => s.productId === productId);
         const onHand = central?.saldo ?? 0;
         const reserved = state.distributions
@@ -1435,7 +1433,7 @@ export function SharedProvider({ children }: { children: ReactNode }) {
           const at = now();
           for (const it of items) {
             const s = stock.find((x) => x.productId === it.id);
-            if (!s) continue; // tanpa baris stok (mis. aksesoris) → lewati, tanpa error
+            if (!s) continue; // tanpa baris stok → lewati, tanpa error
             const deduct = Math.min(s.saldo, it.qty); // stok tidak boleh negatif
             if (deduct <= 0) continue;
             seq += 1;

@@ -226,7 +226,6 @@ export default function OwnerLaporanPage() {
           <option value="Semua">Semua jenis</option>
           <option value="Frame">Frame</option>
           <option value="Lensa">Lensa</option>
-          <option value="Aksesoris">Aksesoris</option>
         </select>
       </div>
 

@@ -36,7 +36,7 @@ $adaItem = $ringkasan['rows'] !== [];
 
                 <div class="toolbar-chips">
                     <select class="chip-select" name="tab" aria-label="Kategori" onchange="this.form.submit()">
-                        <?php foreach (['Semua', 'Frame', 'Lensa', 'Aksesoris'] as $kategori): ?>
+                        <?php foreach (['Semua', 'Frame', 'Lensa'] as $kategori): ?>
                             <option value="<?= esc($kategori) ?>" <?= $tab === $kategori ? 'selected' : '' ?>>
                                 <?= $kategori === 'Semua' ? 'Semua Kategori' : esc($kategori) ?>
                             </option>

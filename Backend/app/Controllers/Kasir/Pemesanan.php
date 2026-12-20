@@ -52,10 +52,7 @@ class Pemesanan extends BaseKasir
             }
         }
 
-        $produk = array_values(array_filter(
-            (new BarangModel())->katalogCabang($this->cabangId()),
-            static fn (array $p): bool => $p['jenis'] !== 'Aksesoris'
-        ));
+        $produk = array_values((new BarangModel())->katalogCabang($this->cabangId()));
 
         return view('kasir/pemesanan', [
             'judul'      => 'Pemesanan (PO)',

@@ -1320,7 +1320,7 @@ class KasirApi extends BaseController
             $quantity  = filter_var($requestedItem['quantity'] ?? null, FILTER_VALIDATE_INT);
             $product   = $productId ? (new BarangModel())->find($productId) : null;
 
-            if ($product === null || $product['status'] !== 'aktif' || $product['jenis'] === 'Aksesoris') {
+            if ($product === null || $product['status'] !== 'aktif') {
                 return $this->failure(422, 'Pilih produk frame atau lensa yang aktif.');
             }
             if ($quantity === false || $quantity < 1 || $quantity > 1000) {

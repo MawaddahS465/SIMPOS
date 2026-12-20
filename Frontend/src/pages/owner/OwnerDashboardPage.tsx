@@ -35,7 +35,7 @@ export function useOwnerScope(scope: Scope) {
       .filter((s) => inScope(s.loc));
     const low = rows.filter((s) => {
       const p = store.productOf(s.productId);
-      return p && p.status === "Aktif" && p.type !== "Aksesoris" && s.saldo <= s.minimum;
+      return p && p.status === "Aktif" && s.saldo <= s.minimum;
     });
     return { tx, poActive, reqs, rows, low };
   }, [store, scope]);
