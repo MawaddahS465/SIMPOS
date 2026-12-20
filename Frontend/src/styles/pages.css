@@ -787,6 +787,9 @@ table.tt.owner-table.owner-table-pengajuan {
      aplikasi), bukan 100vh penuh, supaya tombol checkout tidak terdorong
      keluar layar. Daftar produknya yang di-scroll. */
   max-height: calc(100vh - 140px);
+  /* Panel keranjang sendiri juga bisa di-scroll, jadi tombol checkout
+     selalu bisa dijangkau walau daftar item panjang. */
+  overflow-y: auto;
 }
 
 .cart-head {
@@ -2813,7 +2816,7 @@ table.tt.owner-table.owner-table-pengajuan {
   gap: 10px;
   flex: 1 1 auto;
   min-height: 0;
-  max-height: 300px;
+  max-height: 220px;
   overflow-y: auto;
   padding-right: 2px;
 }
